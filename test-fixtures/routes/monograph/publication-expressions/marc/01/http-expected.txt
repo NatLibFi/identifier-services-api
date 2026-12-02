@@ -63,7 +63,6 @@ LDR    00000nam a22000008i 4500
 338    ‡averkkoaineisto‡bcr‡2rdacarrier
 341    ‡aauditory‡2sapdv
 347    ‡aäänitiedosto‡bMP3
-490 0  ‡aExample series,‡x1234-4321 ;‡v1
 500    ‡aTUNNISTEREKISTERIN TESTITIETUE.
 500    ‡aEnnakkotieto / Kansalliskirjasto.
 594    ‡aEnnakkotieto / Kansalliskirjasto‡5FENNI

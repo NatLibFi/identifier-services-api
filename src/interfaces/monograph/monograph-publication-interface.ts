@@ -1,4 +1,10 @@
-import { getCurrentTime, validateGetById, validateRowsUpdatedExact } from '../shared-interface-utils.ts';
+import {
+  finalizeTransaction,
+  getCurrentTime,
+  getTransaction,
+  validateGetById,
+  validateRowsUpdatedExact,
+} from '../shared-interface-utils.ts';
 import {
   getAssociatedPublicationRequestId,
   getPublicationExpressions,
@@ -14,14 +20,29 @@ import type {
   SearchMonographPublicationHttp,
   UpdateMonographPublicationHttp,
 } from '../../validations/monograph/monograph-publication-validation.ts';
+import type { Transaction } from 'kysely';
+import type { Database } from '../../db/types.ts';
 
-export async function readMonographPublication(id: number) {
-  const db = getKysely();
-  const dbResult = await db.selectFrom('monograph_publication').selectAll().where('id', '=', id).execute();
-  const monographPublication = validateGetById<MonographPublicationSelect>(dbResult);
-  const expressions = await getPublicationExpressions(id);
+export async function readMonographPublication(id: number, trx?: Transaction<Database>) {
+  const ctx = await getTransaction(trx);
 
-  return asMonographPublicationAdminRead(monographPublication, expressions);
+  try {
+    const dbResult = await ctx.transaction
+      .selectFrom('monograph_publication')
+      .selectAll()
+      .where('id', '=', id)
+      .execute();
+
+    const monographPublication = validateGetById<MonographPublicationSelect>(dbResult);
+    const expressions = await getPublicationExpressions(id, ctx.transaction);
+
+    const result = asMonographPublicationAdminRead(monographPublication, expressions);
+    await finalizeTransaction(ctx, true);
+    return result;
+  } catch (error) {
+    await finalizeTransaction(ctx, false);
+    throw error;
+  }
 }
 
 export async function updateMonographPublication(
@@ -29,14 +50,19 @@ export async function updateMonographPublication(
   updateDoc: UpdateMonographPublicationHttp,
   user: RequestUser,
 ) {
-  const db = getKysely();
+  const ctx = await getTransaction();
 
-  const dbResult = await db.selectFrom('monograph_publication').selectAll().where('id', '=', id).execute();
-  validateGetById<MonographPublicationSelect>(dbResult);
+  try {
+    const dbResult = await ctx.transaction
+      .selectFrom('monograph_publication')
+      .selectAll()
+      .where('id', '=', id)
+      .execute();
 
-  // primary_title can be updated directly since it does not have an effect to any association
-  await db.transaction().execute(async (trx) => {
-    const updateResult = await trx
+    validateGetById<MonographPublicationSelect>(dbResult);
+
+    // primary_title can be updated directly since it does not have an effect to any association
+    const updateResult = await ctx.transaction
       .updateTable('monograph_publication')
       .set({
         primary_title: updateDoc.primary_title,
@@ -51,11 +77,16 @@ export async function updateMonographPublication(
     // Change associated request state if need be
     const publicationRequestId = await getAssociatedPublicationRequestId(id);
     if (publicationRequestId) {
-      await changeStatusNewToProcessed(publicationRequestId, user, trx);
+      await changeStatusNewToProcessed(publicationRequestId, user, ctx.transaction);
     }
-  });
 
-  return readMonographPublication(id);
+    await finalizeTransaction(ctx, true);
+
+    return readMonographPublication(id);
+  } catch (error) {
+    await finalizeTransaction(ctx, false);
+    throw error;
+  }
 }
 
 export async function searchMonographPublication(searchParameters: SearchMonographPublicationHttp) {

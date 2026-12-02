@@ -13,7 +13,9 @@ import {
 
 import { ApiError } from '../../utils/api-error.ts';
 import {
+  finalizeTransaction,
   getCurrentTime,
+  getTransaction,
   removeUndefinedProperties,
   validateGetById,
   validateRowsUpdatedExact,
@@ -38,18 +40,30 @@ import type {
   UpdateMonographPublicationExpression,
 } from '../../validations/monograph/monograph-publication-expression-validation.ts';
 import type { CreateMarcRecordInformation } from '../marc-record-interface.ts';
+import type { Transaction } from 'kysely';
+import type { Database } from '../../db/types.ts';
 
-export async function readMonographPublicationExpression(id: number) {
-  const db = getKysely();
+export async function readMonographPublicationExpression(id: number, trx?: Transaction<Database>) {
+  const ctx = await getTransaction(trx);
 
-  const expression = await db.selectFrom('monograph_publication_expression').selectAll().where('id', '=', id).execute();
+  try {
+    const expression = await ctx.transaction
+      .selectFrom('monograph_publication_expression')
+      .selectAll()
+      .where('id', '=', id)
+      .execute();
 
-  const validatedExpression = validateGetById(expression);
+    const validatedExpression = validateGetById(expression);
 
-  const manifestations = await getExpressionsManifestations([id]);
-  const typedManifestations = manifestations[id] || []; // TS constraint is satisfied like this
+    const manifestations = await getExpressionsManifestations([id], ctx.transaction);
+    const typedManifestations = manifestations[id] || []; // TS constraint is satisfied like this
 
-  return asMonographPublicationExpressionAdminRead(validatedExpression, typedManifestations);
+    await finalizeTransaction(ctx, true);
+    return asMonographPublicationExpressionAdminRead(validatedExpression, typedManifestations);
+  } catch (error) {
+    await finalizeTransaction(ctx, false);
+    throw error;
+  }
 }
 
 export async function updateMonographPublicationExpression(
@@ -57,45 +71,49 @@ export async function updateMonographPublicationExpression(
   updateDoc: UpdateMonographPublicationExpression,
   user: RequestUser,
 ) {
-  const db = getKysely();
+  const ctx = await getTransaction();
 
-  const dbResult = await db.selectFrom('monograph_publication_expression').selectAll().where('id', '=', id).execute();
-  validateGetById<MonographPublicationExpressionSelect>(dbResult);
+  try {
+    const dbResult = await ctx.transaction
+      .selectFrom('monograph_publication_expression')
+      .selectAll()
+      .where('id', '=', id)
+      .execute();
+    validateGetById<MonographPublicationExpressionSelect>(dbResult);
 
-  // JSON columns need separate handling
-  const processedUpdateDoc: MonographPublicationExpressionUpdate = { ...updateDoc, authors: undefined };
+    // JSON columns need separate handling
+    const processedUpdateDoc: MonographPublicationExpressionUpdate = { ...updateDoc, authors: undefined };
 
-  if ('authors' in updateDoc) {
-    processedUpdateDoc.authors = JSON.stringify(updateDoc.authors);
-  }
+    if ('authors' in updateDoc && Array.isArray(updateDoc.authors)) {
+      processedUpdateDoc.authors = JSON.stringify(updateDoc.authors);
+    }
 
-  const disallowedChangesAfterIdentifier = ['expression_type', 'expression_language'];
-  const keyRequiringNoIdentifier = Object.keys(updateDoc).find((k) => disallowedChangesAfterIdentifier.includes(k));
+    const disallowedChangesAfterIdentifier = ['expression_type', 'expression_language'];
+    const keyRequiringNoIdentifier = Object.keys(updateDoc).find((k) => disallowedChangesAfterIdentifier.includes(k));
 
-  const { [id]: manifestations } = await getExpressionsManifestations([id]);
-  const manifestationHasIdentifier = manifestations?.find(
-    (m) => m.isbn_identifier !== null || m.ismn_identifier !== null,
-  );
-
-  // Updating certain attributes is prohibited after an identifier has been assigned to associated manifestation
-  if (manifestationHasIdentifier && keyRequiringNoIdentifier) {
-    throw new ApiError(
-      HttpStatus.CONFLICT,
-      'Conflict',
-      `One of expression manifestations already has an identifier assigned. Property ${keyRequiringNoIdentifier} cannot be changed after an identifier has been assigned for any manifestation.`,
+    const { [id]: manifestations } = await getExpressionsManifestations([id], ctx.transaction);
+    const manifestationHasIdentifier = manifestations?.find(
+      (m) => m.isbn_identifier !== null || m.ismn_identifier !== null,
     );
-  }
 
-  // During first save of any publication request related entry, request_state transfer occurs
-  const publicationRequestId = manifestations?.find(
-    (m) => m.monograph_publication_request_id,
-  )?.monograph_publication_request_id;
+    // Updating certain attributes is prohibited after an identifier has been assigned to associated manifestation
+    if (manifestationHasIdentifier && keyRequiringNoIdentifier) {
+      throw new ApiError(
+        HttpStatus.CONFLICT,
+        'Conflict',
+        `One of expression manifestations already has an identifier assigned. Property ${keyRequiringNoIdentifier} cannot be changed after an identifier has been assigned for any manifestation.`,
+      );
+    }
 
-  // Remove undefined values to have full control over update
-  const definedUpdateDoc = removeUndefinedProperties(processedUpdateDoc);
+    // During first save of any publication request related entry, request_state transfer occurs
+    const publicationRequestId = manifestations?.find(
+      (m) => m.monograph_publication_request_id,
+    )?.monograph_publication_request_id;
 
-  await db.transaction().execute(async (trx) => {
-    const updateResult = await trx
+    // Remove undefined values to have full control over update
+    const definedUpdateDoc = removeUndefinedProperties(processedUpdateDoc);
+
+    const updateResult = await ctx.transaction
       .updateTable('monograph_publication_expression')
       .set({
         ...definedUpdateDoc,
@@ -109,11 +127,16 @@ export async function updateMonographPublicationExpression(
 
     // Update associated request if necessary
     if (publicationRequestId) {
-      await changeStatusNewToProcessed(publicationRequestId, user, trx);
+      await changeStatusNewToProcessed(publicationRequestId, user, ctx.transaction);
     }
-  });
 
-  return readMonographPublicationExpression(id);
+    await finalizeTransaction(ctx, true);
+
+    return readMonographPublicationExpression(id);
+  } catch (error) {
+    await finalizeTransaction(ctx, false);
+    throw error;
+  }
 }
 
 export async function addMonographPublicationExpression(
@@ -131,67 +154,72 @@ export async function addMonographPublicationExpression(
     manifestations,
   } = createDoc;
 
-  const db = getKysely();
-
   if (!monograph_publication_id) {
     throw new ApiError(HttpStatus.CONFLICT, 'Conflict', 'Cannot create expression without adding it to publication');
   }
 
-  // Validate publication through read - implicitly manages returning 404 in case entity does not exist
-  await readMonographPublication(monograph_publication_id);
+  const ctx = await getTransaction();
 
-  // Note: Currently no constraints are placed regarding creation of exactly identical expressions.
-  // I.e., it is possible to create another expression with similar type/language combination with matching title
+  try {
+    // Validate publication through read - implicitly manages returning 404 in case entity does not exist
+    await readMonographPublication(monograph_publication_id, ctx.transaction);
 
-  const dbDoc = {
-    monograph_publication_id,
-    expression_type,
-    expression_language,
-    authors: JSON.stringify(authors),
-    title,
-    subtitle,
-    map_scale,
-    created: getCurrentTime(),
-    created_by: user.id,
-    modified: getCurrentTime(),
-    modified_by: user.id,
-  };
+    // Note: Currently no constraints are placed regarding creation of exactly identical expressions.
+    // I.e., it is possible to create another expression with similar type/language combination with matching title
 
-  // Create within transaction and add manifestations
-  const resultId = await db.transaction().execute(async (trx) => {
-    const expressionResult = await trx
+    const dbDoc = {
+      monograph_publication_id,
+      expression_type,
+      expression_language,
+      authors: JSON.stringify(authors),
+      title,
+      subtitle,
+      map_scale,
+      created: getCurrentTime(),
+      created_by: user.id,
+      modified: getCurrentTime(),
+      modified_by: user.id,
+    };
+
+    // Create within transaction and add manifestations
+    const expressionResult = await ctx.transaction
       .insertInto('monograph_publication_expression')
       .values(dbDoc)
       .executeTakeFirstOrThrow();
 
     const expressionResultId = Number(expressionResult.insertId);
 
-    await Promise.all(
-      manifestations.map(async (m) => {
-        // Validate case where admin adds expression to existing request
-        await validateAddManifestationRequest(user, monograph_publication_id, m.monograph_publication_request_id);
+    for (const m of manifestations) {
+      // Validate case where admin adds expression to existing request
+      await validateAddManifestationRequest(user, monograph_publication_id, m.monograph_publication_request_id);
 
-        const dbManifestation = {
-          ...m,
-          monograph_publication_expression_id: expressionResultId,
-          monograph_publication_request_id: m.monograph_publication_request_id ?? null,
-          series: JSON.stringify(m.series),
-          printing_information: JSON.stringify(m.printing_information),
-          cancelled: false,
-          created: getCurrentTime(),
-          created_by: user.id,
-          modified: getCurrentTime(),
-          modified_by: user.id,
-        };
+      const dbManifestation = {
+        ...m,
+        monograph_publication_expression_id: expressionResultId,
+        monograph_publication_request_id: m.monograph_publication_request_id ?? null,
+        series: JSON.stringify(m.series),
+        printing_information: JSON.stringify(m.printing_information),
+        cancelled: false,
+        created: getCurrentTime(),
+        created_by: user.id,
+        modified: getCurrentTime(),
+        modified_by: user.id,
+      };
 
-        await trx.insertInto('monograph_publication_manifestation').values(dbManifestation).executeTakeFirstOrThrow();
-      }),
-    );
+      await ctx.transaction
+        .insertInto('monograph_publication_manifestation')
+        .values(dbManifestation)
+        .executeTakeFirstOrThrow();
+    }
 
-    return expressionResultId;
-  });
+    const result = await readMonographPublicationExpression(expressionResultId, ctx.transaction);
+    await finalizeTransaction(ctx, true);
 
-  return readMonographPublicationExpression(resultId);
+    return result;
+  } catch (error) {
+    await finalizeTransaction(ctx, false);
+    throw error;
+  }
 }
 
 export async function deleteMonographPublicationExpression(expressionId: number, allowLastExpressionDelete = false) {
@@ -199,34 +227,35 @@ export async function deleteMonographPublicationExpression(expressionId: number,
   // - Cannot be last expression unless a separate flag is defined (allows utilizing interface for publication removal interface)
   // - Any manifestation cannot have identifier assigned
 
-  const db = getKysely();
-  const expression = await readMonographPublicationExpression(expressionId);
-  const publication = await readMonographPublication(expression.monograph_publication_id);
-  const numPublicationExpression = publication.expressions.length;
+  const ctx = await getTransaction();
 
-  if (!allowLastExpressionDelete && numPublicationExpression === 1) {
-    throw new ApiError(
-      HttpStatus.CONFLICT,
-      'Conflict',
-      'Cannot remove last expression. Use publication removal interface instead if you desire to remove the whole publication.',
+  try {
+    // Remove manifestations and expression within one transaction
+    const expression = await readMonographPublicationExpression(expressionId, ctx.transaction);
+    const publication = await readMonographPublication(expression.monograph_publication_id, ctx.transaction);
+    const numPublicationExpression = publication.expressions.length;
+
+    if (!allowLastExpressionDelete && numPublicationExpression === 1) {
+      throw new ApiError(
+        HttpStatus.CONFLICT,
+        'Conflict',
+        'Cannot remove last expression. Use publication removal interface instead if you desire to remove the whole publication.',
+      );
+    }
+
+    const someManifestationHasIdentifier = expression.manifestations.find(
+      (m) => m.isbn_identifier !== null || m.ismn_identifier !== null,
     );
-  }
 
-  const someManifestationHasIdentifier = expression.manifestations.find(
-    (m) => m.isbn_identifier !== null || m.ismn_identifier !== null,
-  );
+    if (someManifestationHasIdentifier) {
+      throw new ApiError(
+        HttpStatus.CONFLICT,
+        'Conflict',
+        'Cannot remove expression which contains manifestations that have ISBN or ISMN identifier assigned to it.',
+      );
+    }
 
-  if (someManifestationHasIdentifier) {
-    throw new ApiError(
-      HttpStatus.CONFLICT,
-      'Conflict',
-      'Cannot remove expression which contains manifestations that have ISBN or ISMN identifier assigned to it.',
-    );
-  }
-
-  // Remove manifestations and expression within one transaction
-  await db.transaction().execute(async (trx) => {
-    const manifestationRemoveResult = await trx
+    const manifestationRemoveResult = await ctx.transaction
       .deleteFrom('monograph_publication_manifestation')
       .where('monograph_publication_expression_id', '=', expressionId)
       .executeTakeFirstOrThrow();
@@ -237,7 +266,7 @@ export async function deleteMonographPublicationExpression(expressionId: number,
       throw new Error('Removal of manifestations resulted into unexpected result. Rolling transaction back.');
     }
 
-    const expressionRemoveResult = await trx
+    const expressionRemoveResult = await ctx.transaction
       .deleteFrom('monograph_publication_expression')
       .where('id', '=', expressionId)
       .executeTakeFirstOrThrow();
@@ -246,9 +275,14 @@ export async function deleteMonographPublicationExpression(expressionId: number,
     if (numDeletedExpressions !== 1) {
       throw new Error('Removal of expression resulted into unexpected result. Rolling transaction back.');
     }
-  });
 
-  return;
+    await finalizeTransaction(ctx, true);
+
+    return;
+  } catch (error) {
+    await finalizeTransaction(ctx, false);
+    throw error;
+  }
 }
 
 // Important note: record is not generated from cancelled manifestations and identifiers assigned to cancelled manifestations are not taken into account
@@ -275,8 +309,8 @@ export async function createMonographPublicationExpressionMarc(
     .where('monograph_publication_request.monograph_publication_id', '=', expression.monograph_publication_id)
     .execute();
 
-  let publisherName = null;
-  let publisherPlace = null;
+  let publisherName: string | null = null;
+  let publisherPlace: string | null = null;
 
   if (publicationRequest) {
     publisherName = publicationRequest.official_name;
@@ -374,12 +408,12 @@ export async function createMonographPublicationExpressionMarc(
         isElectronical: true,
         isAudiobook,
         isMp3: electronicalManifestation.manifestation_type === MONOGRAPH_MANIFESTATION_TYPES_ELECTRONICAL.MP3,
-        publicationYear: electronicalManifestations[0]?.publication_year || undefined, // Use information from first manifestation for request
-        publicationMonth: electronicalManifestations[0]?.publication_month || undefined, // Use information from first manifestation for request
-        printerName: electronicalManifestations[0]?.printing_information[0]?.printing_house,
-        printerPlace: electronicalManifestations[0]?.printing_information[0]?.printing_house_city,
-        edition: electronicalManifestations[0]?.manifestation_edition,
-        monographSeries: electronicalManifestations[0]?.series,
+        publicationYear: electronicalManifestation.publication_year || undefined,
+        publicationMonth: electronicalManifestation.publication_month || undefined,
+        printerName: electronicalManifestation.printing_information[0]?.printing_house,
+        printerPlace: electronicalManifestation.printing_information[0]?.printing_house_city,
+        edition: electronicalManifestation.manifestation_edition,
+        monographSeries: electronicalManifestation.series,
       };
 
       const electronicalRecord = generateMarcRecord(electronicalRecordInformation);

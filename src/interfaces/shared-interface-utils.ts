@@ -1,10 +1,78 @@
-import type { DeleteResult, ExpressionBuilder, InsertResult, ReferenceExpression, UpdateResult } from 'kysely';
+import type {
+  Command,
+  DeleteResult,
+  ExpressionBuilder,
+  InsertResult,
+  ReferenceExpression,
+  Transaction,
+  UpdateResult,
+} from 'kysely';
 
 import HttpStatus from 'http-status';
 import { sql } from 'kysely';
 import { DateTime } from 'luxon';
 
 import { ApiError } from '../utils/api-error.ts';
+import type { Database } from '../db/types.ts';
+import { getKysely } from '../db/database.ts';
+
+/**
+ Transaction usage in interface:
+
+ export async function exampleFunction(
+  entityId: number,
+  user: RequestUser,
+  trx?: Transaction<Database>,
+  ) {
+    const ctx = await getTransaction(trx);
+
+    try {
+      const entity = await readEntity(entityId, ctx.transaction);
+      // ... work using ctx.transaction ...
+      await finalizeTransaction(ctx, true);
+      return entity;
+    } catch (error) {
+      await finalizeTransaction(ctx, false);
+      throw error;
+    }
+  }
+*/
+
+interface TransactionContext {
+  transaction: Transaction<Database>;
+  /** True when this context created the transaction and is responsible for committing/rolling it back. */
+  owned: boolean;
+}
+
+export async function getTransaction(trx?: Transaction<Database>): Promise<TransactionContext> {
+  if (trx) {
+    return { transaction: trx, owned: false };
+  }
+
+  const db = getKysely();
+  const transaction = await db.startTransaction().execute();
+  return { transaction, owned: true };
+}
+
+export async function finalizeTransaction(ctx: TransactionContext, success: boolean) {
+  if (!ctx.owned) {
+    return;
+  }
+
+  // When owned=true, the transaction was created by startTransaction().execute(),
+  // which returns a type that includes commit/rollback beyond the base
+  // Transaction<Database> query interface.
+  const controlled = ctx.transaction as Transaction<Database> & {
+    commit(): Command<void>;
+    rollback(): Command<void>;
+  };
+
+  if (success) {
+    return await controlled.commit().execute();
+  }
+
+  return await controlled.rollback().execute();
+}
 
 export function validateGetById<T>(dbResult: T[]): T {
   if (dbResult.length === 0 || dbResult[0] === undefined) {

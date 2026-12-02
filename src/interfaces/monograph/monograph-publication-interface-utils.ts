@@ -1,51 +1,58 @@
+import type { Transaction } from 'kysely';
 import { getKysely } from '../../db/database.ts';
 import { asMonographPublicationExpressionAdminRead } from '../../dtl/monograph/monograph-publication-expression-dtl.ts';
 import { asMonographPublicationManifestationAdminRead } from '../../dtl/monograph/monograph-publication-manifestation-dtl.ts';
 
 import type { ValidatedMonographPublicationManifestationAdminRead } from '../../dtl/monograph/monograph-publication-manifestation-dtl.ts';
+import type { Database } from '../../db/types.ts';
+import { finalizeTransaction, getTransaction } from '../shared-interface-utils.ts';
 
-export async function getPublicationExpressions(publicationId: number) {
-  const db = getKysely();
+export async function getPublicationExpressions(publicationId: number, trx?: Transaction<Database>) {
+  const ctx = await getTransaction(trx);
 
-  const expressions = await db
-    .selectFrom('monograph_publication_expression')
-    .selectAll()
-    .where('monograph_publication_id', '=', publicationId)
-    .execute();
+  try {
+    const expressions = await ctx.transaction
+      .selectFrom('monograph_publication_expression')
+      .selectAll()
+      .where('monograph_publication_id', '=', publicationId)
+      .execute();
 
-  if (expressions.length === 0) {
-    return [];
-  }
-
-  const expressionIds = expressions.map(({ id }) => id);
-  const manifestations = await getExpressionsManifestations(expressionIds);
-
-  const validatedExpressions = expressions.map((expression) => {
-    const expressionManifestations = manifestations[expression.id];
-
-    if (expressionManifestations === undefined) {
-      return asMonographPublicationExpressionAdminRead(expression, []);
+    if (expressions.length === 0) {
+      return [];
     }
+    const expressionIds = expressions.map(({ id }) => id);
+    const manifestations = await getExpressionsManifestations(expressionIds, ctx.transaction);
 
-    return asMonographPublicationExpressionAdminRead(expression, expressionManifestations);
-  });
+    const result = expressions.map((expression) => {
+      const expressionManifestations = manifestations[expression.id];
 
-  return validatedExpressions;
+      if (expressionManifestations === undefined) {
+        return asMonographPublicationExpressionAdminRead(expression, []);
+      }
+
+      return asMonographPublicationExpressionAdminRead(expression, expressionManifestations);
+    });
+
+    await finalizeTransaction(ctx, true);
+    return result;
+  } catch (error) {
+    await finalizeTransaction(ctx, false);
+    throw error;
+  }
 }
 
 // Note: returns manifestations for given expressionIds in format where object key is expressionId and value is array of manifestations
 // E.g. for expression id 91 the object has key -> {"91": [{"id": 1, "manifestation_type": ...}]}
 export async function getExpressionsManifestations(
   expressionIds: number[],
+  trx: Transaction<Database>,
 ): Promise<Record<string, ValidatedMonographPublicationManifestationAdminRead[]>> {
-  const db = getKysely();
-
   // Sanity check as otherwise 'IN' might fail within SQL
   if (expressionIds.length === 0) {
     return {};
   }
 
-  const manifestations = await db
+  const manifestations = await trx
     .selectFrom('monograph_publication_manifestation')
     .leftJoin(
       'isbn_identifier',
@@ -61,17 +68,19 @@ export async function getExpressionsManifestations(
     .select(['isbn_identifier.identifier as isbn_identifier', 'isbn_identifier.modified as isbn_identifier_assigned'])
     .select(['ismn_identifier.identifier as ismn_identifier', 'ismn_identifier.modified as ismn_identifier_assigned'])
     .where('monograph_publication_expression_id', 'in', expressionIds)
+    .forUpdate() // lock
     .execute();
 
   // Access return value using result[expressionId] to get manifestations belonging to given expression
   const result: Record<string, ValidatedMonographPublicationManifestationAdminRead[]> = {};
 
   for (const manifestation of manifestations) {
-    const associatedMessages = await db
+    const associatedMessages = await trx
       .selectFrom('monograph_message_publication_manifestation')
-      .select(db.fn.countAll<number>().as('num_messages'))
+      .select(trx.fn.countAll<number>().as('num_messages'))
       .where('monograph_publication_manifestation_id', '=', manifestation.id)
       .executeTakeFirstOrThrow();
+
     const hasMessage = associatedMessages.num_messages > 0;
     const validatedManifestation = asMonographPublicationManifestationAdminRead(manifestation, hasMessage);
 

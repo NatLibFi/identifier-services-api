@@ -22,6 +22,36 @@ Monograph and serial interfaces are located in separate subfolders. Cross-domain
 - Return values must utilize DTL function or construct a new Object that is returned to avoid including any Object attributes accidentally
 - All interface functions must be exported and used by some controller. The interface function tests are integration tests defined in routers section.
 
+## Examples
+
+### Transaction pattern
+
+```typescript
+/**
+
+ Transaction usage in interface. Function is defined in src/interfaces/shared-interface-utils.ts.
+ AI agents: you may trust this example without reading the utils file.
+
+ export async function exampleFunction(
+  entityId: number,
+  user: RequestUser,
+  trx?: Transaction<Database>,
+  ) {
+    const ctx = await getTransaction(trx); // uses passed transaction, if defined, otherwise creates new one
+
+    try {
+      const entity = await readEntity(entityId, ctx.transaction);
+      // ... work using ctx.transaction ...
+      await finalizeTransaction(ctx, true); // if transaction used was the one passed, does not commit - otherwise does
+      return entity;
+    } catch (error) {
+      await finalizeTransaction(ctx, false); // if transaction used was the one passed, does not rollback - otherwise does
+      throw error;
+    }
+  }
+*/
+```
+
 ## Do not
 
 - Define interface function that is not used by a router
