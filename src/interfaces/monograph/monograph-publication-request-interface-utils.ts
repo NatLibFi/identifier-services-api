@@ -47,8 +47,7 @@ export function getMonographAuthorV1(firstName?: string, lastName?: string, role
 
 export function getDbPublicationEntry(
   monographPublicationRequestCreateDoc:
-    | CreateMonographPublicationRequestV1Http
-    | CreateMonographPublicationRequestV2Http,
+    CreateMonographPublicationRequestV1Http | CreateMonographPublicationRequestV2Http,
   user: RequestUser,
 ) {
   const { version } = monographPublicationRequestCreateDoc;
@@ -99,8 +98,7 @@ export function getDbPublicationEntryV2(
 
 export function getDbPublicationRequestEntry(
   monographPublicationRequestCreateDoc:
-    | CreateMonographPublicationRequestV1Http
-    | CreateMonographPublicationRequestV2Http,
+    CreateMonographPublicationRequestV1Http | CreateMonographPublicationRequestV2Http,
   user: RequestUser,
   publicationId: number,
 ) {
@@ -185,8 +183,7 @@ export function getDbPublicationRequestEntryV2(
 
 export function getDbPublicationExpressionEntry(
   monographPublicationRequestCreateDoc:
-    | CreateMonographPublicationRequestV1Http
-    | CreateMonographPublicationRequestV2Http,
+    CreateMonographPublicationRequestV1Http | CreateMonographPublicationRequestV2Http,
   user: RequestUser,
   publicationId: number,
 ) {
