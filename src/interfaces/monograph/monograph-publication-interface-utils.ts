@@ -1,5 +1,4 @@
 import type { Transaction } from 'kysely';
-import { getKysely } from '../../db/database.ts';
 import { asMonographPublicationExpressionAdminRead } from '../../dtl/monograph/monograph-publication-expression-dtl.ts';
 import { asMonographPublicationManifestationAdminRead } from '../../dtl/monograph/monograph-publication-manifestation-dtl.ts';
 
@@ -68,7 +67,6 @@ export async function getExpressionsManifestations(
     .select(['isbn_identifier.identifier as isbn_identifier', 'isbn_identifier.modified as isbn_identifier_assigned'])
     .select(['ismn_identifier.identifier as ismn_identifier', 'ismn_identifier.modified as ismn_identifier_assigned'])
     .where('monograph_publication_expression_id', 'in', expressionIds)
-    .forUpdate() // lock
     .execute();
 
   // Access return value using result[expressionId] to get manifestations belonging to given expression
@@ -91,23 +89,34 @@ export async function getExpressionsManifestations(
   return result;
 }
 
-export async function getAssociatedPublicationRequestId(monographPublicationId: number): Promise<number | null> {
-  const db = getKysely();
-  const result = await db
-    .selectFrom('monograph_publication_request')
-    .select('id')
-    .where('monograph_publication_id', '=', monographPublicationId)
-    .execute();
+export async function getAssociatedPublicationRequestId(
+  monographPublicationId: number,
+  trx?: Transaction<Database>,
+): Promise<number | null> {
+  const ctx = await getTransaction(trx);
 
-  if (result.length === 0) {
+  try {
+    const result = await ctx.transaction
+      .selectFrom('monograph_publication_request')
+      .select('id')
+      .where('monograph_publication_id', '=', monographPublicationId)
+      .execute();
+
+    if (result.length > 2) {
+      throw new Error(
+        `Publication had more than one associated publication request (ids: ${result.map((v) => v.id).join(', ')})`,
+      );
+    }
+
+    await finalizeTransaction(ctx, true);
+
+    if (result[0]?.id) {
+      return result[0].id;
+    }
+
     return null;
+  } catch (error) {
+    await finalizeTransaction(ctx, false);
+    throw error;
   }
-
-  if (result.length === 1 && result[0]) {
-    return result[0].id;
-  }
-
-  throw new Error(
-    `Publication had more than one associated publication request (ids: ${result.map((v) => v.id).join(', ')})`,
-  );
 }

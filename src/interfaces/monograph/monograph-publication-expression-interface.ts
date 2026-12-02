@@ -91,8 +91,29 @@ export async function updateMonographPublicationExpression(
     const disallowedChangesAfterIdentifier = ['expression_type', 'expression_language'];
     const keyRequiringNoIdentifier = Object.keys(updateDoc).find((k) => disallowedChangesAfterIdentifier.includes(k));
 
-    const { [id]: manifestations } = await getExpressionsManifestations([id], ctx.transaction);
-    const manifestationHasIdentifier = manifestations?.find(
+    const manifestations = await ctx.transaction
+      .selectFrom('monograph_publication_manifestation')
+      .leftJoin(
+        'isbn_identifier',
+        'isbn_identifier.monograph_publication_manifestation_id',
+        'monograph_publication_manifestation.id',
+      )
+      .leftJoin(
+        'ismn_identifier',
+        'ismn_identifier.monograph_publication_manifestation_id',
+        'monograph_publication_manifestation.id',
+      )
+      .select([
+        'monograph_publication_manifestation.id as id',
+        'monograph_publication_manifestation.monograph_publication_request_id as monograph_publication_request_id',
+      ])
+      .select(['isbn_identifier.identifier as isbn_identifier', 'isbn_identifier.modified as isbn_identifier_assigned'])
+      .select(['ismn_identifier.identifier as ismn_identifier', 'ismn_identifier.modified as ismn_identifier_assigned'])
+      .where('monograph_publication_expression_id', '=', id)
+      .forUpdate()
+      .execute();
+
+    const manifestationHasIdentifier = manifestations.find(
       (m) => m.isbn_identifier !== null || m.ismn_identifier !== null,
     );
 
@@ -106,7 +127,7 @@ export async function updateMonographPublicationExpression(
     }
 
     // During first save of any publication request related entry, request_state transfer occurs
-    const publicationRequestId = manifestations?.find(
+    const publicationRequestId = manifestations.find(
       (m) => m.monograph_publication_request_id,
     )?.monograph_publication_request_id;
 

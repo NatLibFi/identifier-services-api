@@ -75,7 +75,7 @@ export async function updateMonographPublication(
     validateRowsUpdatedExact(updateResult, 1);
 
     // Change associated request state if need be
-    const publicationRequestId = await getAssociatedPublicationRequestId(id);
+    const publicationRequestId = await getAssociatedPublicationRequestId(id, ctx.transaction);
     if (publicationRequestId) {
       await changeStatusNewToProcessed(publicationRequestId, user, ctx.transaction);
     }
