@@ -7,6 +7,7 @@ import {
 } from '../shared-interface-utils.ts';
 import {
   getAssociatedPublicationRequestId,
+  getExpressionsManifestations,
   getPublicationExpressions,
 } from './monograph-publication-interface-utils.ts';
 import { changeStatusNewToProcessed } from './monograph-publication-request-interface-utils.ts';
@@ -22,6 +23,7 @@ import type {
 } from '../../validations/monograph/monograph-publication-validation.ts';
 import type { Transaction } from 'kysely';
 import type { Database } from '../../db/types.ts';
+import { asMonographPublicationExpressionAdminRead } from '../../dtl/monograph/monograph-publication-expression-dtl.ts';
 
 export async function readMonographPublication(id: number, trx?: Transaction<Database>) {
   const ctx = await getTransaction(trx);
@@ -80,9 +82,10 @@ export async function updateMonographPublication(
       await changeStatusNewToProcessed(publicationRequestId, user, ctx.transaction);
     }
 
+    const result = await readMonographPublication(id, ctx.transaction);
     await finalizeTransaction(ctx, true);
 
-    return readMonographPublication(id);
+    return result;
   } catch (error) {
     await finalizeTransaction(ctx, false);
     throw error;
@@ -107,32 +110,68 @@ export async function searchMonographPublication(searchParameters: SearchMonogra
     query = query.where('monograph_publisher_id', '=', monograph_publisher_id);
   }
 
-  const countQuery = query.clearSelect().select((eb) => eb.fn.countAll().as('total_doc'));
+  const countQuery = query.clearSelect().select((eb) => eb.fn.countAll<number>().as('total_doc'));
   query = query.orderBy('id', 'desc').limit(limit).offset(offset);
 
   const result = await query.execute();
   const { total_doc } = await countQuery.executeTakeFirstOrThrow();
 
+  // Avoiding n+1
+  const publicationIds = result.map(({ id }) => id);
+
+  // Edge case: result set is empty
+  if (publicationIds.length === 0) {
+    return {
+      total_doc,
+      results: [],
+    };
+  }
+
+  const publications = await db
+    .selectFrom('monograph_publication')
+    .selectAll()
+    .where('id', 'in', publicationIds)
+    .orderBy('id', 'desc')
+    .execute();
+
+  const expressions = await db
+    .selectFrom('monograph_publication_expression')
+    .selectAll()
+    .where('monograph_publication_id', 'in', publicationIds)
+    .execute();
+
+  const expressionIds = expressions.map(({ id }) => id);
+  const manifestations = await getExpressionsManifestations(expressionIds);
+  const publicationRequests = await db
+    .selectFrom('monograph_publication_request')
+    .select(['id', 'monograph_publication_id'])
+    .where('monograph_publication_id', 'in', publicationIds)
+    .execute();
+
+  const results = publications.map((publication) => {
+    const publicationExpressions = expressions
+      .filter((e) => e.monograph_publication_id === publication.id)
+      .map((e) => {
+        const expressionManifestations = manifestations[e.id];
+
+        // For typing
+        if (expressionManifestations === undefined) {
+          return asMonographPublicationExpressionAdminRead(e, []);
+        }
+
+        return asMonographPublicationExpressionAdminRead(e, expressionManifestations);
+      });
+
+    const base = asMonographPublicationAdminRead(publication, publicationExpressions);
+    return {
+      ...base,
+      monograph_publication_request_id:
+        publicationRequests.find((r) => r.monograph_publication_id === publication.id)?.id ?? null,
+    };
+  });
+
   return {
     total_doc,
-    results: await Promise.all(
-      result.map(async ({ id }) => {
-        // Might have overhead, but limit is capped in validation
-        // This may be improved after it's known what attributes are required for each view using this endpoint
-        const publication = await readMonographPublication(id);
-
-        // Enrich information with knowledge about publication requests
-        const publicationRequestId = await db
-          .selectFrom('monograph_publication_request')
-          .select('id')
-          .where('monograph_publication_id', '=', id)
-          .executeTakeFirst();
-
-        return {
-          ...publication, // Uses normal DTL
-          monograph_publication_request_id: publicationRequestId?.id ?? null,
-        };
-      }),
-    ),
+    results,
   };
 }

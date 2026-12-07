@@ -20,6 +20,8 @@ export async function getPublicationExpressions(publicationId: number, trx?: Tra
       return [];
     }
     const expressionIds = expressions.map(({ id }) => id);
+
+    // Avoid n+1 via helper
     const manifestations = await getExpressionsManifestations(expressionIds, ctx.transaction);
 
     const result = expressions.map((expression) => {
@@ -44,49 +46,64 @@ export async function getPublicationExpressions(publicationId: number, trx?: Tra
 // E.g. for expression id 91 the object has key -> {"91": [{"id": 1, "manifestation_type": ...}]}
 export async function getExpressionsManifestations(
   expressionIds: number[],
-  trx: Transaction<Database>,
+  trx?: Transaction<Database>,
 ): Promise<Record<string, ValidatedMonographPublicationManifestationAdminRead[]>> {
   // Sanity check as otherwise 'IN' might fail within SQL
   if (expressionIds.length === 0) {
     return {};
   }
 
-  const manifestations = await trx
-    .selectFrom('monograph_publication_manifestation')
-    .leftJoin(
-      'isbn_identifier',
-      'isbn_identifier.monograph_publication_manifestation_id',
-      'monograph_publication_manifestation.id',
-    )
-    .leftJoin(
-      'ismn_identifier',
-      'ismn_identifier.monograph_publication_manifestation_id',
-      'monograph_publication_manifestation.id',
-    )
-    .selectAll('monograph_publication_manifestation')
-    .select(['isbn_identifier.identifier as isbn_identifier', 'isbn_identifier.modified as isbn_identifier_assigned'])
-    .select(['ismn_identifier.identifier as ismn_identifier', 'ismn_identifier.modified as ismn_identifier_assigned'])
-    .where('monograph_publication_expression_id', 'in', expressionIds)
-    .execute();
+  const ctx = await getTransaction(trx);
 
-  // Access return value using result[expressionId] to get manifestations belonging to given expression
-  const result: Record<string, ValidatedMonographPublicationManifestationAdminRead[]> = {};
+  try {
+    const manifestations = await ctx.transaction
+      .selectFrom('monograph_publication_manifestation')
+      .leftJoin(
+        'isbn_identifier',
+        'isbn_identifier.monograph_publication_manifestation_id',
+        'monograph_publication_manifestation.id',
+      )
+      .leftJoin(
+        'ismn_identifier',
+        'ismn_identifier.monograph_publication_manifestation_id',
+        'monograph_publication_manifestation.id',
+      )
+      .selectAll('monograph_publication_manifestation')
+      .select(['isbn_identifier.identifier as isbn_identifier', 'isbn_identifier.modified as isbn_identifier_assigned'])
+      .select(['ismn_identifier.identifier as ismn_identifier', 'ismn_identifier.modified as ismn_identifier_assigned'])
+      .where('monograph_publication_expression_id', 'in', expressionIds)
+      .execute();
+    // Access return value using result[expressionId] to get manifestations belonging to given expression
+    const result: Record<string, ValidatedMonographPublicationManifestationAdminRead[]> = {};
 
-  for (const manifestation of manifestations) {
-    const associatedMessages = await trx
-      .selectFrom('monograph_message_publication_manifestation')
-      .select(trx.fn.countAll<number>().as('num_messages'))
-      .where('monograph_publication_manifestation_id', '=', manifestation.id)
-      .executeTakeFirstOrThrow();
+    // Avoid n+1
+    const manifestationIds = manifestations.map(({ id }) => id);
 
-    const hasMessage = associatedMessages.num_messages > 0;
-    const validatedManifestation = asMonographPublicationManifestationAdminRead(manifestation, hasMessage);
+    const manifestationMessages =
+      manifestationIds.length > 0
+        ? await ctx.transaction
+            .selectFrom('monograph_message_publication_manifestation')
+            .select(['id', 'monograph_publication_manifestation_id'])
+            .where('monograph_publication_manifestation_id', 'in', manifestationIds)
+            .execute()
+        : [];
 
-    // Learning opportunity regarding modern JS/TS
-    (result[`${manifestation.monograph_publication_expression_id}`] ??= []).push(validatedManifestation);
+    for (const manifestation of manifestations) {
+      const hasMessage =
+        manifestationMessages.filter((message) => message.monograph_publication_manifestation_id === manifestation.id)
+          .length > 0;
+      const validatedManifestation = asMonographPublicationManifestationAdminRead(manifestation, hasMessage);
+
+      // Learning opportunity regarding modern JS/TS
+      (result[`${manifestation.monograph_publication_expression_id}`] ??= []).push(validatedManifestation);
+    }
+
+    await finalizeTransaction(ctx, true);
+    return result;
+  } catch (error) {
+    await finalizeTransaction(ctx, false);
+    throw error;
   }
-
-  return result;
 }
 
 export async function getAssociatedPublicationRequestId(
@@ -102,7 +119,7 @@ export async function getAssociatedPublicationRequestId(
       .where('monograph_publication_id', '=', monographPublicationId)
       .execute();
 
-    if (result.length > 2) {
+    if (result.length > 1) {
       throw new Error(
         `Publication had more than one associated publication request (ids: ${result.map((v) => v.id).join(', ')})`,
       );
