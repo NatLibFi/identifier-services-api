@@ -212,7 +212,12 @@ export async function addMonographPublicationExpression(
 
     for (const m of manifestations) {
       // Validate case where admin adds expression to existing request
-      await validateAddManifestationRequest(user, monograph_publication_id, m.monograph_publication_request_id);
+      await validateAddManifestationRequest(
+        user,
+        monograph_publication_id,
+        m.monograph_publication_request_id,
+        ctx.transaction,
+      );
 
       const dbManifestation = {
         ...m,
