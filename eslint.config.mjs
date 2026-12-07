@@ -4,26 +4,25 @@ import tseslint from 'typescript-eslint';
 
 export default [
   {
-    ignores: ['node_modules', '**/*.js'],
+    files: ['**/*.{ts}'],
+    ignores: ['node_modules'],
   },
   eslint.configs.recommended,
   ...tseslint.configs.strict,
   ...tseslint.configs.stylistic,
   {
-    files: ['**/*.{ts}'],
     plugins: {
       perfectionist,
     },
     rules: {
       'no-unused-vars': 'off', // use only typescript variant
       '@typescript-eslint/no-unused-vars': [
+        'error',
         {
           varsIgnorePattern: '^[A-Z_]',
           argsIgnorePattern: '^_',
         },
       ],
-      semi: ['error', 'always'],
-      quotes: ['error', 'single'],
       'no-console': 'error',
       'perfectionist/sort-imports': [
         'error',
