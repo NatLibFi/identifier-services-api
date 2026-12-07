@@ -59,6 +59,7 @@ export async function updateMonographPublication(
       .selectFrom('monograph_publication')
       .selectAll()
       .where('id', '=', id)
+      .forUpdate()
       .execute();
 
     validateGetById<MonographPublicationSelect>(dbResult);
