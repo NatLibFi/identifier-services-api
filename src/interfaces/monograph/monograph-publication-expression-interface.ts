@@ -1,3 +1,5 @@
+import type { Transaction } from 'kysely';
+
 import * as MarcRecordSerializers from '@natlibfi/marc-record-serializers';
 import HttpStatus from 'http-status';
 
@@ -29,6 +31,7 @@ import { asMonographPublicationExpressionAdminRead } from '../../dtl/monograph/m
 import generateMarcRecord from '../marc-record-interface.ts';
 import { readMonographPublication } from './monograph-publication-interface.ts';
 
+import type { Database } from '../../db/types.ts';
 import type {
   MonographPublicationExpressionSelect,
   MonographPublicationExpressionUpdate,
@@ -40,8 +43,6 @@ import type {
   UpdateMonographPublicationExpression,
 } from '../../validations/monograph/monograph-publication-expression-validation.ts';
 import type { CreateMarcRecordInformation } from '../marc-record-interface.ts';
-import type { Transaction } from 'kysely';
-import type { Database } from '../../db/types.ts';
 
 export async function readMonographPublicationExpression(id: number, trx?: Transaction<Database>) {
   const ctx = await getTransaction(trx);

@@ -1,3 +1,4 @@
+/* eslint-disable no-console */
 import { MySqlContainer, StartedMySqlContainer } from '@testcontainers/mysql';
 
 let container: StartedMySqlContainer;

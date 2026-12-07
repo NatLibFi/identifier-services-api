@@ -40,6 +40,7 @@ export function readEnvironmentVariable<T>(variableName: string, options?: ReadE
   }
 
   if (valueNotDefined && defaultValue) {
+    // eslint-disable-next-line no-console
     console.error(`No environment variable set for ${variableName}, using default value: ${defaultToPrint}`);
     return defaultValue;
   }

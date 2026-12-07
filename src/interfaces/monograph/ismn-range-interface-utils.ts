@@ -1,3 +1,5 @@
+import type { Transaction } from 'kysely';
+
 import { ISMN_RANGE_MAX_LENGTH } from '../../constants/monograph/ismn-constants.ts';
 
 import { generateRangeArray } from '../../utils/generic-utils.ts';
@@ -5,10 +7,9 @@ import { testRangeOverlap } from './monograph-range-utils.ts';
 
 import { getKysely } from '../../db/database.ts';
 
+import type { Database } from '../../db/types.ts';
 import type { IsmnRangeSelect } from '../../db/types/monograph/types-ismn-range.ts';
 import type { CreateIsmnRangeHttp } from '../../validations/monograph/ismn-range-validation.ts';
-import type { Transaction } from 'kysely';
-import type { Database } from '../../db/types.ts';
 
 export async function getIsmnRangeConflicts(ismnRangeCreateDoc: CreateIsmnRangeHttp, trx: Transaction<Database>) {
   const currentIsmnRanges = await trx.selectFrom('ismn_range').selectAll().forUpdate().execute();

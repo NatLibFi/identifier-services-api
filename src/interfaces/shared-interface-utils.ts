@@ -13,8 +13,10 @@ import { sql } from 'kysely';
 import { DateTime } from 'luxon';
 
 import { ApiError } from '../utils/api-error.ts';
-import type { Database } from '../db/types.ts';
+
 import { getKysely } from '../db/database.ts';
+
+import type { Database } from '../db/types.ts';
 
 /**
  Transaction usage in interface:

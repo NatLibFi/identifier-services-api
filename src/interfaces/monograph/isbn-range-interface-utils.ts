@@ -1,3 +1,5 @@
+import type { Transaction } from 'kysely';
+
 import { ISBN_RANGE_MAX_LENGTH } from '../../constants/monograph/isbn-constants.ts';
 
 import { generateRangeArray } from '../../utils/generic-utils.ts';
@@ -5,10 +7,9 @@ import { testRangeOverlap } from './monograph-range-utils.ts';
 
 import { getKysely } from '../../db/database.ts';
 
+import type { Database } from '../../db/types.ts';
 import type { IsbnRangeSelect } from '../../db/types/monograph/types-isbn-range.ts';
 import type { CreateIsbnRangeHttp } from '../../validations/monograph/isbn-range-validation.ts';
-import type { Transaction } from 'kysely';
-import type { Database } from '../../db/types.ts';
 
 export async function getIsbnRangeConflicts(isbnRangeCreateDoc: CreateIsbnRangeHttp, trx: Transaction<Database>) {
   const currentIsbnRanges = await trx

@@ -1,12 +1,13 @@
-import HttpStatus from 'http-status';
 import type { Transaction } from 'kysely';
+
+import HttpStatus from 'http-status';
 
 import { ApiError } from '../../utils/api-error.ts';
 import { isAdmin } from '../../utils/permission-utils.ts';
-
-import type { RequestUser } from '../../generic-types.ts';
 import { finalizeTransaction, getTransaction } from '../shared-interface-utils.ts';
+
 import type { Database } from '../../db/types.ts';
+import type { RequestUser } from '../../generic-types.ts';
 
 // Verifies that if administrator adds manifestation, it must have a proper monograph_publication_request_id defined
 export async function validateAddManifestationRequest(

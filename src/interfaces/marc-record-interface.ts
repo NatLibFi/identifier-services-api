@@ -399,7 +399,6 @@ export function generate024(publicationInfo: CreateMarcRecordInformation): DataF
     .filter((v) => v !== null);
 }
 
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
 export function generate040(_publicationInfo: CreateMarcRecordInformation): DataField[] {
   return [
     {
@@ -429,7 +428,6 @@ export function generate041(publicationInfo: CreateMarcRecordInformation): DataF
   ];
 }
 
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
 export function generate042(_publicationInfo: CreateMarcRecordInformation): DataField[] {
   return [
     {
@@ -810,7 +808,6 @@ export function generate490(publicationInfo: CreateMarcRecordInformation): DataF
   });
 }
 
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
 export function generate500(_publicationInfo: CreateMarcRecordInformation): DataField[] {
   const result: DataField[] = [];
 

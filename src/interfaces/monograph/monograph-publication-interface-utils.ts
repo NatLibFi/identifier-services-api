@@ -1,10 +1,12 @@
 import type { Transaction } from 'kysely';
+
+import { finalizeTransaction, getTransaction } from '../shared-interface-utils.ts';
+
 import { asMonographPublicationExpressionAdminRead } from '../../dtl/monograph/monograph-publication-expression-dtl.ts';
 import { asMonographPublicationManifestationAdminRead } from '../../dtl/monograph/monograph-publication-manifestation-dtl.ts';
 
-import type { ValidatedMonographPublicationManifestationAdminRead } from '../../dtl/monograph/monograph-publication-manifestation-dtl.ts';
 import type { Database } from '../../db/types.ts';
-import { finalizeTransaction, getTransaction } from '../shared-interface-utils.ts';
+import type { ValidatedMonographPublicationManifestationAdminRead } from '../../dtl/monograph/monograph-publication-manifestation-dtl.ts';
 
 export async function getPublicationExpressions(publicationId: number, trx?: Transaction<Database>) {
   const ctx = await getTransaction(trx);
