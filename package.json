@@ -15,7 +15,7 @@
   },
   "license": "MIT",
   "private": true,
-  "version": "2.0.0-alpha.172",
+  "version": "2.0.0-alpha.173",
   "type": "module",
   "engines": {
     "node": ">=26"
