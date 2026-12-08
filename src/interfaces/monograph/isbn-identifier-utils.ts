@@ -3,7 +3,12 @@ import type { Transaction } from 'kysely';
 import { MONOGRAPH_EXPRESSION_TYPES } from '../../constants.ts';
 import { ISBN_VALID_GS1, ISBN_VALID_REGISTRATION_GROUPS } from '../../constants/monograph/isbn-constants.ts';
 
-import { getCurrentTime, validateRowsUpdatedExact } from '../shared-interface-utils.ts';
+import {
+  finalizeTransaction,
+  getCurrentTime,
+  getTransaction,
+  validateRowsUpdatedExact,
+} from '../shared-interface-utils.ts';
 
 import { getKysely } from '../../db/database.ts';
 
@@ -63,60 +68,69 @@ export async function getBatchIsbnIdentifierIds(
   return isbnIdentifiers.map(({ id }) => id);
 }
 
-export async function getAssignableIsbnIdentifierString(manifestationId: number) {
-  const db = getKysely();
-  const manifestation = await db
-    .selectFrom('monograph_publication_manifestation')
-    .leftJoin(
-      'monograph_publication_expression',
-      'monograph_publication_expression.id',
-      'monograph_publication_manifestation.monograph_publication_expression_id',
-    )
-    .leftJoin(
-      'monograph_publication',
-      'monograph_publication.id',
-      'monograph_publication_expression.monograph_publication_id',
-    )
-    .select(['monograph_publication_manifestation.id', 'monograph_publication_manifestation.cancelled'])
-    .select('monograph_publication.monograph_publisher_id as monograph_publisher_id')
-    .where('monograph_publication_manifestation.id', '=', manifestationId)
-    .executeTakeFirstOrThrow();
+export async function getAssignableIsbnIdentifierString(manifestationId: number, trx?: Transaction<Database>) {
+  const ctx = await getTransaction(trx);
 
-  // Sanity check: monograph publisher id must exist for manifestation
-  if (!manifestation.monograph_publisher_id) {
-    throw new Error(`Monograph publisher was not defined for manifestation id ${manifestationId}`, {
-      cause: 'No publisher defined',
-    });
+  try {
+    const manifestation = await ctx.transaction
+      .selectFrom('monograph_publication_manifestation')
+      .leftJoin(
+        'monograph_publication_expression',
+        'monograph_publication_expression.id',
+        'monograph_publication_manifestation.monograph_publication_expression_id',
+      )
+      .leftJoin(
+        'monograph_publication',
+        'monograph_publication.id',
+        'monograph_publication_expression.monograph_publication_id',
+      )
+      .select(['monograph_publication_manifestation.id', 'monograph_publication_manifestation.cancelled'])
+      .select('monograph_publication.monograph_publisher_id as monograph_publisher_id')
+      .where('monograph_publication_manifestation.id', '=', manifestationId)
+      .forUpdate()
+      .executeTakeFirstOrThrow();
+
+    // Sanity check: monograph publisher id must exist for manifestation
+    if (!manifestation.monograph_publisher_id) {
+      throw new Error(`Monograph publisher was not defined for manifestation id ${manifestationId}`, {
+        cause: 'No publisher defined',
+      });
+    }
+
+    // Sanity check: cannot assign ISBN for cancelled manifestation
+    if (manifestation.cancelled) {
+      throw new Error(`Monograph publication manifestation id ${manifestationId} is cancelled`, {
+        cause: 'Manifestation cancelled',
+      });
+    }
+
+    const [isbnIdentifier] = await ctx.transaction
+      .selectFrom('isbn_identifier')
+      .leftJoin('isbn_publisher_range', 'isbn_publisher_range.id', 'isbn_identifier.isbn_publisher_range_id')
+      .select(['isbn_identifier.id', 'isbn_identifier.isbn_publisher_range_id', 'isbn_identifier.identifier'])
+      .select('isbn_publisher_range.monograph_publisher_id as monograph_publisher_id')
+      .where('monograph_publisher_id', '=', manifestation.monograph_publisher_id)
+      .where('isbn_identifier.monograph_publication_manifestation_id', 'is', null)
+      .where('isbn_identifier.monograph_identifier_batch_id', 'is', null)
+      .forUpdate()
+      .orderBy('isbn_identifier.isbn_publisher_range_id', 'asc') // Do not alter: Use identifiers from earliest available range first
+      .orderBy('isbn_identifier.identifier', 'asc') // Do not alter: use identifiers in order without trusting the ID - since item numbers are padded the order should always be preserved by default natural sort assuming sort is done one character at time
+      .limit(1)
+      .execute();
+
+    if (!isbnIdentifier) {
+      throw new Error(
+        'Could not provide ISBN identifier for manifestation as no ISBN identifiers are available for the given publisher to assign currently.',
+        { cause: 'Inadequate number of identifiers' },
+      );
+    }
+
+    await finalizeTransaction(ctx, true);
+    return isbnIdentifier.identifier;
+  } catch (error) {
+    await finalizeTransaction(ctx, false);
+    throw error;
   }
-
-  // Sanity check: cannot assign ISBN for cancelled manifestation
-  if (manifestation.cancelled) {
-    throw new Error(`Monograph publication manifestation id ${manifestationId} is cancelled`, {
-      cause: 'Manifestation cancelled',
-    });
-  }
-
-  const [isbnIdentifier] = await db
-    .selectFrom('isbn_identifier')
-    .leftJoin('isbn_publisher_range', 'isbn_publisher_range.id', 'isbn_identifier.isbn_publisher_range_id')
-    .select(['isbn_identifier.id', 'isbn_identifier.isbn_publisher_range_id', 'isbn_identifier.identifier'])
-    .select('isbn_publisher_range.monograph_publisher_id as monograph_publisher_id')
-    .where('monograph_publisher_id', '=', manifestation.monograph_publisher_id)
-    .where('isbn_identifier.monograph_publication_manifestation_id', 'is', null)
-    .where('isbn_identifier.monograph_identifier_batch_id', 'is', null)
-    .orderBy('isbn_identifier.isbn_publisher_range_id', 'asc') // Do not alter: Use identifiers from earliest available range first
-    .orderBy('isbn_identifier.identifier', 'asc') // Do not alter: use identifiers in order without trusting the ID - since item numbers are padded the order should always be preserved by default natural sort assuming sort is done one character at time
-    .limit(1)
-    .execute();
-
-  if (!isbnIdentifier) {
-    throw new Error(
-      'Could not provide ISBN identifier for manifestation as no ISBN identifiers are available for the given publisher to assign currently.',
-      { cause: 'Inadequate number of identifiers' },
-    );
-  }
-
-  return isbnIdentifier.identifier;
 }
 
 export async function assignIsbnIdentifier(

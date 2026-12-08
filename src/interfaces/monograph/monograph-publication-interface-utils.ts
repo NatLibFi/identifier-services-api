@@ -74,7 +74,9 @@ export async function getExpressionsManifestations(
       .select(['isbn_identifier.identifier as isbn_identifier', 'isbn_identifier.modified as isbn_identifier_assigned'])
       .select(['ismn_identifier.identifier as ismn_identifier', 'ismn_identifier.modified as ismn_identifier_assigned'])
       .where('monograph_publication_expression_id', 'in', expressionIds)
+      .forUpdate()
       .execute();
+
     // Access return value using result[expressionId] to get manifestations belonging to given expression
     const result: Record<string, ValidatedMonographPublicationManifestationAdminRead[]> = {};
 

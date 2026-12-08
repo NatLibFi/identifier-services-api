@@ -1,3 +1,5 @@
+import type { Transaction } from 'kysely';
+
 import * as MarcRecordSerializers from '@natlibfi/marc-record-serializers';
 import HttpStatus from 'http-status';
 
@@ -15,7 +17,9 @@ import {
 import { ApiError } from '../../utils/api-error.ts';
 import { getApplicationLogger } from '../../utils/logging.ts';
 import {
+  finalizeTransaction,
   getCurrentTime,
+  getTransaction,
   removeUndefinedProperties,
   validateGetById,
   validateRowsUpdatedExact,
@@ -39,6 +43,7 @@ import { asMonographPublicationManifestationAdminRead } from '../../dtl/monograp
 import generateMarcRecord from '../marc-record-interface.ts';
 import { readMonographPublicationExpression } from './monograph-publication-expression-interface.ts';
 
+import type { Database } from '../../db/types.ts';
 import type {
   MonographPublicationManifestationSelect,
   MonographPublicationManifestationUpdate,
@@ -51,35 +56,43 @@ import type {
 } from '../../validations/monograph/monograph-publication-manifestation-validation.ts';
 import type { CreateMarcRecordInformation } from '../marc-record-interface.ts';
 
-export async function readMonographPublicationManifestation(id: number) {
-  const db = getKysely();
+export async function readMonographPublicationManifestation(id: number, trx?: Transaction<Database>) {
+  const ctx = await getTransaction(trx);
 
-  const manifestation = await db
-    .selectFrom('monograph_publication_manifestation')
-    .leftJoin(
-      'isbn_identifier',
-      'isbn_identifier.monograph_publication_manifestation_id',
-      'monograph_publication_manifestation.id',
-    )
-    .leftJoin(
-      'ismn_identifier',
-      'ismn_identifier.monograph_publication_manifestation_id',
-      'monograph_publication_manifestation.id',
-    )
-    .selectAll('monograph_publication_manifestation')
-    .select(['isbn_identifier.identifier as isbn_identifier', 'isbn_identifier.modified as isbn_identifier_assigned'])
-    .select(['ismn_identifier.identifier as ismn_identifier', 'ismn_identifier.modified as ismn_identifier_assigned'])
-    .where('monograph_publication_manifestation.id', '=', id)
-    .execute();
+  try {
+    const manifestation = await ctx.transaction
+      .selectFrom('monograph_publication_manifestation')
+      .leftJoin(
+        'isbn_identifier',
+        'isbn_identifier.monograph_publication_manifestation_id',
+        'monograph_publication_manifestation.id',
+      )
+      .leftJoin(
+        'ismn_identifier',
+        'ismn_identifier.monograph_publication_manifestation_id',
+        'monograph_publication_manifestation.id',
+      )
+      .selectAll('monograph_publication_manifestation')
+      .select(['isbn_identifier.identifier as isbn_identifier', 'isbn_identifier.modified as isbn_identifier_assigned'])
+      .select(['ismn_identifier.identifier as ismn_identifier', 'ismn_identifier.modified as ismn_identifier_assigned'])
+      .where('monograph_publication_manifestation.id', '=', id)
+      .execute();
 
-  const { numMessages } = await db
-    .selectFrom('monograph_message_publication_manifestation')
-    .select(db.fn.countAll<number>().as('numMessages'))
-    .where('monograph_publication_manifestation_id', '=', id)
-    .executeTakeFirstOrThrow();
+    const { numMessages } = await ctx.transaction
+      .selectFrom('monograph_message_publication_manifestation')
+      .select(ctx.transaction.fn.countAll<number>().as('numMessages'))
+      .where('monograph_publication_manifestation_id', '=', id)
+      .executeTakeFirstOrThrow();
 
-  const validatedManifestation = validateGetById(manifestation);
-  return asMonographPublicationManifestationAdminRead(validatedManifestation, numMessages > 0);
+    const validatedManifestation = validateGetById(manifestation);
+    const result = asMonographPublicationManifestationAdminRead(validatedManifestation, numMessages > 0);
+    await finalizeTransaction(ctx, true);
+
+    return result;
+  } catch (error) {
+    await finalizeTransaction(ctx, false);
+    throw error;
+  }
 }
 
 export async function updateMonographPublicationManifestation(
@@ -87,69 +100,70 @@ export async function updateMonographPublicationManifestation(
   updateDoc: UpdateMonographPublicationManifestation,
   user: RequestUser,
 ) {
-  const db = getKysely();
+  const ctx = await getTransaction();
 
-  const origManifestation = await db
-    .selectFrom('monograph_publication_manifestation')
-    .leftJoin(
-      'isbn_identifier',
-      'isbn_identifier.monograph_publication_manifestation_id',
-      'monograph_publication_manifestation.id',
-    )
-    .leftJoin(
-      'ismn_identifier',
-      'ismn_identifier.monograph_publication_manifestation_id',
-      'monograph_publication_manifestation.id',
-    )
-    .selectAll('monograph_publication_manifestation')
-    .select(['isbn_identifier.identifier as isbn_identifier'])
-    .select(['ismn_identifier.identifier as ismn_identifier'])
-    .where('monograph_publication_manifestation.id', '=', id)
-    .execute();
+  try {
+    const origManifestation = await ctx.transaction
+      .selectFrom('monograph_publication_manifestation')
+      .leftJoin(
+        'isbn_identifier',
+        'isbn_identifier.monograph_publication_manifestation_id',
+        'monograph_publication_manifestation.id',
+      )
+      .leftJoin(
+        'ismn_identifier',
+        'ismn_identifier.monograph_publication_manifestation_id',
+        'monograph_publication_manifestation.id',
+      )
+      .selectAll('monograph_publication_manifestation')
+      .select(['isbn_identifier.identifier as isbn_identifier'])
+      .select(['ismn_identifier.identifier as ismn_identifier'])
+      .where('monograph_publication_manifestation.id', '=', id)
+      .forUpdate()
+      .execute();
 
-  const validatedOrigManifestation = validateGetById<MonographPublicationManifestationSelect>(origManifestation);
+    const validatedOrigManifestation = validateGetById<MonographPublicationManifestationSelect>(origManifestation);
 
-  // Some properties may not be updated if manifestation has been assigned an identifier
-  const hasIdentifier =
-    Boolean(validatedOrigManifestation.isbn_identifier) || Boolean(validatedOrigManifestation.ismn_identifier);
+    // Some properties may not be updated if manifestation has been assigned an identifier
+    const hasIdentifier =
+      Boolean(validatedOrigManifestation.isbn_identifier) || Boolean(validatedOrigManifestation.ismn_identifier);
 
-  const disallowedChangesAfterIdentifier = [
-    'manifestation_type',
-    'manifestation_type_other',
-    'publication_year',
-    'publication_month',
-    'manifestation_edition',
-  ];
-  const keyRequiringNoIdentifier = Object.keys(updateDoc).find((k) => disallowedChangesAfterIdentifier.includes(k));
+    const disallowedChangesAfterIdentifier = [
+      'manifestation_type',
+      'manifestation_type_other',
+      'publication_year',
+      'publication_month',
+      'manifestation_edition',
+    ];
+    const keyRequiringNoIdentifier = Object.keys(updateDoc).find((k) => disallowedChangesAfterIdentifier.includes(k));
 
-  if (hasIdentifier && keyRequiringNoIdentifier) {
-    throw new ApiError(
-      HttpStatus.CONFLICT,
-      'Conflict',
-      `Monograph publisher manifestation already has identifier assigned. Property ${keyRequiringNoIdentifier} cannot be changed after an identifier has been assigned.`,
-    );
-  }
+    if (hasIdentifier && keyRequiringNoIdentifier) {
+      throw new ApiError(
+        HttpStatus.CONFLICT,
+        'Conflict',
+        `Monograph publisher manifestation already has identifier assigned. Property ${keyRequiringNoIdentifier} cannot be changed after an identifier has been assigned.`,
+      );
+    }
 
-  // JSON columns need separate handling
-  const processedUpdateDoc: MonographPublicationManifestationUpdate = {
-    ...updateDoc,
-    series: undefined,
-    printing_information: undefined,
-  };
+    // JSON columns need separate handling
+    const processedUpdateDoc: MonographPublicationManifestationUpdate = {
+      ...updateDoc,
+      series: undefined,
+      printing_information: undefined,
+    };
 
-  if ('series' in updateDoc) {
-    processedUpdateDoc.series = JSON.stringify(updateDoc.series);
-  }
+    if ('series' in updateDoc) {
+      processedUpdateDoc.series = JSON.stringify(updateDoc.series);
+    }
 
-  if ('printing_information' in updateDoc) {
-    processedUpdateDoc.printing_information = JSON.stringify(updateDoc.printing_information);
-  }
+    if ('printing_information' in updateDoc) {
+      processedUpdateDoc.printing_information = JSON.stringify(updateDoc.printing_information);
+    }
 
-  // Remove undefined values to have full control over update
-  const definedUpdateDoc = removeUndefinedProperties(processedUpdateDoc);
+    // Remove undefined values to have full control over update
+    const definedUpdateDoc = removeUndefinedProperties(processedUpdateDoc);
 
-  await db.transaction().execute(async (trx) => {
-    const updateResult = await trx
+    const updateResult = await ctx.transaction
       .updateTable('monograph_publication_manifestation')
       .set({
         ...definedUpdateDoc,
@@ -163,11 +177,21 @@ export async function updateMonographPublicationManifestation(
 
     // Update associated request state if necessary
     if (validatedOrigManifestation.monograph_publication_request_id) {
-      await changeStatusNewToProcessed(validatedOrigManifestation.monograph_publication_request_id, user, trx);
+      await changeStatusNewToProcessed(
+        validatedOrigManifestation.monograph_publication_request_id,
+        user,
+        ctx.transaction,
+      );
     }
-  });
 
-  return readMonographPublicationManifestation(id);
+    const result = await readMonographPublicationManifestation(id, ctx.transaction);
+    await finalizeTransaction(ctx, true);
+
+    return result;
+  } catch (error) {
+    await finalizeTransaction(ctx, false);
+    throw error;
+  }
 }
 
 export async function addMonographPublicationManifestation(
@@ -186,152 +210,180 @@ export async function addMonographPublicationManifestation(
     printing_information,
   } = createDoc;
 
-  const db = getKysely();
-
   // Sanity check
   if (!monograph_publication_expression_id) {
     throw new ApiError(HttpStatus.CONFLICT, 'Conflict', 'Cannot create manifestation without adding it to expression');
   }
 
-  // Validate expression through using interface read - implicitly manages returning 404 in case entity does not exist
-  const expression = await readMonographPublicationExpression(monograph_publication_expression_id);
-
-  // Validate operation from perspective of administrator adding new manifestation to existing request
-  await validateAddManifestationRequest(user, expression.monograph_publication_id, monograph_publication_request_id);
-
-  // Cast all falsy values to null for comparison to be consistent
-  const castManifestationTypeOther = !manifestation_type_other ? null : manifestation_type_other;
-  const castManifestationEdition = !manifestation_edition ? null : manifestation_edition;
-
-  const matchingManifestation = expression.manifestations.find((m) => {
-    const mCastManifestationTypeOther = !m.manifestation_type_other ? null : m.manifestation_type_other;
-    const mCastManifestationEdition = !m.manifestation_edition ? null : m.manifestation_edition;
-
-    const matchingType = m.manifestation_type === manifestation_type;
-    const matchingTypeOther = mCastManifestationTypeOther === castManifestationTypeOther;
-    const matchingEdition = mCastManifestationEdition === castManifestationEdition;
-    const matchingPublicationYear = m.publication_year === publication_year;
-    const matchingPublicationMonth = m.publication_month === publication_month;
-
-    const conditions = [
-      matchingType,
-      matchingTypeOther,
-      matchingEdition,
-      matchingPublicationYear,
-      matchingPublicationMonth,
-    ];
-
-    return conditions.every((c) => c);
-  });
-
-  if (matchingManifestation) {
-    throw new ApiError(
-      HttpStatus.CONFLICT,
-      'Conflict',
-      'Cannot create manifestation that contains exactly equal information as some existing manifestation',
-    );
-  }
-
-  const dbDoc = {
-    monograph_publication_expression_id,
-    monograph_publication_request_id: monograph_publication_request_id ?? null,
-    cancelled: false,
-    manifestation_type,
-    manifestation_type_other: manifestation_type_other ?? null,
-    manifestation_edition: manifestation_edition ?? null,
-    publication_month,
-    publication_year,
-    series: JSON.stringify(series),
-    printing_information: JSON.stringify(printing_information),
-    created: getCurrentTime(),
-    created_by: user.id,
-    modified: getCurrentTime(),
-    modified_by: user.id,
-  };
-
-  // Insert to db
-  const { insertId } = await db
-    .insertInto('monograph_publication_manifestation')
-    .values(dbDoc)
-    .executeTakeFirstOrThrow();
-
-  // Respond with result
-  return readMonographPublicationManifestation(Number(insertId));
-}
-
-export async function assignManifestationIdentifier(manifestationId: number, user: RequestUser) {
-  const logger = getApplicationLogger();
-  const db = getKysely();
-
-  const manifestation = await db
-    .selectFrom('monograph_publication_manifestation')
-    .leftJoin(
-      'isbn_identifier',
-      'isbn_identifier.monograph_publication_manifestation_id',
-      'monograph_publication_manifestation.id',
-    )
-    .leftJoin(
-      'ismn_identifier',
-      'ismn_identifier.monograph_publication_manifestation_id',
-      'monograph_publication_manifestation.id',
-    )
-    .leftJoin(
-      'monograph_publication_request',
-      'monograph_publication_request.id',
-      'monograph_publication_manifestation.monograph_publication_request_id',
-    )
-    .selectAll('monograph_publication_manifestation')
-    .select(['isbn_identifier.identifier as isbn_identifier'])
-    .select(['ismn_identifier.identifier as ismn_identifier'])
-    .select(['monograph_publication_request.request_state as request_state'])
-    .where('monograph_publication_manifestation.id', '=', manifestationId)
-    .execute();
-
-  const validManifestation = validateGetById(manifestation);
-
-  if (validManifestation.isbn_identifier) {
-    throw new ApiError(HttpStatus.CONFLICT, 'Conflict', 'Manifestation has already ISBN identifier assigned to it.');
-  }
-
-  if (validManifestation.ismn_identifier) {
-    throw new ApiError(HttpStatus.CONFLICT, 'Conflict', 'Manifestation has already ISMN identifier assigned to it.');
-  }
-
-  // Disallow assigning identifier for entries associated with rejected request
-  if (validManifestation.request_state === MONOGRAPH_PUBLICATION_REQUEST_STATES.REJECTED) {
-    throw new ApiError(
-      HttpStatus.CONFLICT,
-      'Conflict',
-      'Publication manifestation is associated rejected publisher request.',
-    );
-  }
-
-  // Check identifier type for expression
-  const identifierType = await getExpressionIdentifierType(validManifestation.monograph_publication_expression_id);
+  const ctx = await getTransaction();
 
   try {
+    // Validate expression through using interface read - implicitly manages returning 404 in case entity does not exist
+    const expression = await readMonographPublicationExpression(monograph_publication_expression_id, ctx.transaction);
+
+    // Validate operation from perspective of administrator adding new manifestation to existing request
+    await validateAddManifestationRequest(
+      user,
+      expression.monograph_publication_id,
+      monograph_publication_request_id,
+      ctx.transaction,
+    );
+
+    // Cast all falsy values to null for comparison to be consistent
+    const castManifestationTypeOther = !manifestation_type_other ? null : manifestation_type_other;
+    const castManifestationEdition = !manifestation_edition ? null : manifestation_edition;
+
+    const matchingManifestation = expression.manifestations.find((m) => {
+      const mCastManifestationTypeOther = !m.manifestation_type_other ? null : m.manifestation_type_other;
+      const mCastManifestationEdition = !m.manifestation_edition ? null : m.manifestation_edition;
+
+      const matchingType = m.manifestation_type === manifestation_type;
+      const matchingTypeOther = mCastManifestationTypeOther === castManifestationTypeOther;
+      const matchingEdition = mCastManifestationEdition === castManifestationEdition;
+      const matchingPublicationYear = m.publication_year === publication_year;
+      const matchingPublicationMonth = m.publication_month === publication_month;
+
+      const conditions = [
+        matchingType,
+        matchingTypeOther,
+        matchingEdition,
+        matchingPublicationYear,
+        matchingPublicationMonth,
+      ];
+
+      return conditions.every((c) => c);
+    });
+
+    if (matchingManifestation) {
+      throw new ApiError(
+        HttpStatus.CONFLICT,
+        'Conflict',
+        'Cannot create manifestation that contains exactly equal information as some existing manifestation',
+      );
+    }
+
+    const dbDoc = {
+      monograph_publication_expression_id,
+      monograph_publication_request_id: monograph_publication_request_id ?? null,
+      cancelled: false,
+      manifestation_type,
+      manifestation_type_other: manifestation_type_other ?? null,
+      manifestation_edition: manifestation_edition ?? null,
+      publication_month,
+      publication_year,
+      series: JSON.stringify(series),
+      printing_information: JSON.stringify(printing_information),
+      created: getCurrentTime(),
+      created_by: user.id,
+      modified: getCurrentTime(),
+      modified_by: user.id,
+    };
+
+    // Insert to db
+    const { insertId } = await ctx.transaction
+      .insertInto('monograph_publication_manifestation')
+      .values(dbDoc)
+      .executeTakeFirstOrThrow();
+
+    const result = await readMonographPublicationManifestation(Number(insertId), ctx.transaction);
+    await finalizeTransaction(ctx, true);
+
+    return result;
+  } catch (error) {
+    await finalizeTransaction(ctx, false);
+    throw error;
+  }
+}
+
+export async function assignManifestationIdentifier(
+  manifestationId: number,
+  user: RequestUser,
+  trx?: Transaction<Database>,
+) {
+  const logger = getApplicationLogger();
+  const ctx = await getTransaction(trx);
+
+  try {
+    const manifestation = await ctx.transaction
+      .selectFrom('monograph_publication_manifestation')
+      .leftJoin(
+        'isbn_identifier',
+        'isbn_identifier.monograph_publication_manifestation_id',
+        'monograph_publication_manifestation.id',
+      )
+      .leftJoin(
+        'ismn_identifier',
+        'ismn_identifier.monograph_publication_manifestation_id',
+        'monograph_publication_manifestation.id',
+      )
+      .leftJoin(
+        'monograph_publication_request',
+        'monograph_publication_request.id',
+        'monograph_publication_manifestation.monograph_publication_request_id',
+      )
+      .selectAll('monograph_publication_manifestation')
+      .select(['isbn_identifier.identifier as isbn_identifier'])
+      .select(['ismn_identifier.identifier as ismn_identifier'])
+      .select(['monograph_publication_request.request_state as request_state'])
+      .where('monograph_publication_manifestation.id', '=', manifestationId)
+      .execute();
+
+    const validManifestation = validateGetById(manifestation);
+
+    if (validManifestation.isbn_identifier) {
+      throw new ApiError(HttpStatus.CONFLICT, 'Conflict', 'Manifestation has already ISBN identifier assigned to it.');
+    }
+
+    if (validManifestation.ismn_identifier) {
+      throw new ApiError(HttpStatus.CONFLICT, 'Conflict', 'Manifestation has already ISMN identifier assigned to it.');
+    }
+
+    // Disallow assigning identifier for entries associated with rejected request
+    if (validManifestation.request_state === MONOGRAPH_PUBLICATION_REQUEST_STATES.REJECTED) {
+      throw new ApiError(
+        HttpStatus.CONFLICT,
+        'Conflict',
+        'Publication manifestation is associated rejected publisher request.',
+      );
+    }
+
+    // Check identifier type for expression
+    const identifierType = await getExpressionIdentifierType(
+      validManifestation.monograph_publication_expression_id,
+      ctx.transaction,
+    );
+
     if (identifierType === MONOGRAPH_IDENTIFIERS.ISBN) {
-      const isbnIdentifier = await getAssignableIsbnIdentifierString(manifestationId);
+      const isbnIdentifier = await getAssignableIsbnIdentifierString(manifestationId, ctx.transaction);
 
-      await db.transaction().execute(async (trx) => {
-        await assignIsbnIdentifier(manifestationId, isbnIdentifier, trx, user);
-      });
+      await assignIsbnIdentifier(manifestationId, isbnIdentifier, ctx.transaction, user);
 
-      return readMonographPublicationManifestation(manifestationId);
+      const result = await readMonographPublicationManifestation(manifestationId, ctx.transaction);
+      await finalizeTransaction(ctx, true);
+
+      return result;
     }
 
     if (identifierType === MONOGRAPH_IDENTIFIERS.ISMN) {
-      const ismnIdentifier = await getAssignableIsmnIdentifierString(manifestationId);
+      const ismnIdentifier = await getAssignableIsmnIdentifierString(manifestationId, ctx.transaction);
 
-      await db.transaction().execute(async (trx) => {
-        await assignIsmnIdentifier(manifestationId, ismnIdentifier, trx, user);
-      });
+      await assignIsmnIdentifier(manifestationId, ismnIdentifier, ctx.transaction, user);
 
-      return readMonographPublicationManifestation(manifestationId);
+      const result = await readMonographPublicationManifestation(manifestationId, ctx.transaction);
+      await finalizeTransaction(ctx, true);
+
+      return result;
     }
 
     // Note: this part of code should never be reached. There however exist an ApiError to catch this case also.
+    throw new ApiError(
+      HttpStatus.INTERNAL_SERVER_ERROR,
+      'Internal server error',
+      `Invalid identifier type: ${identifierType}`,
+    );
   } catch (error) {
+    await finalizeTransaction(ctx, false);
+
     const hasDetails = error instanceof Error;
     if (!hasDetails) {
       throw new ApiError(
@@ -361,6 +413,10 @@ export async function assignManifestationIdentifier(manifestationId: number, use
       );
     }
 
+    if (error instanceof ApiError) {
+      throw error;
+    }
+
     // Catch-all in case some cause is added to function but forgotten to add here
     logger.warn(`Underlying cause for error: ${error.cause}`);
     throw new ApiError(
@@ -369,12 +425,6 @@ export async function assignManifestationIdentifier(manifestationId: number, use
       'Unknown error occurred during identifier assignation.',
     );
   }
-
-  throw new ApiError(
-    HttpStatus.UNPROCESSABLE_ENTITY,
-    'Unprocessable entity',
-    'Unprocessable expression_type: ISBN or ISMN identifier cannot be assigned to manifestation due to this. Please contact system administration.',
-  );
 }
 
 export async function deassignManifestationIdentifier(id: number, user: RequestUser) {
@@ -579,11 +629,19 @@ export async function getMonographManifestationRelations(manifestationIds: numbe
 export async function createMonographPublicationManifestationMarc(
   manifestationId: number,
   opts: GetMarcRecordHttp,
-): Promise<UnknownObject[] | string> {
+): Promise<UnknownObject[] | string | null> {
   const { record_format } = opts;
 
   const db = getKysely();
   const manifestation = await readMonographPublicationManifestation(manifestationId);
+
+  if (manifestation.cancelled) {
+    throw new ApiError(
+      HttpStatus.UNPROCESSABLE_ENTITY,
+      'Producing MARC-records for cancelled manifestations is not allowed.',
+    );
+  }
+
   const expression = await readMonographPublicationExpression(manifestation.monograph_publication_expression_id);
 
   // For publisher information: prioritize using publisher request, but fall back to publisher registry information if request is not found

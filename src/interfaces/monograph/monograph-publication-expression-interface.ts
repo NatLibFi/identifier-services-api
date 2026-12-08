@@ -52,6 +52,7 @@ export async function readMonographPublicationExpression(id: number, trx?: Trans
       .selectFrom('monograph_publication_expression')
       .selectAll()
       .where('id', '=', id)
+      .forUpdate()
       .execute();
 
     const validatedExpression = validateGetById(expression);

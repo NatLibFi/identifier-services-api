@@ -3,7 +3,12 @@ import type { Transaction } from 'kysely';
 import { MONOGRAPH_EXPRESSION_TYPES } from '../../constants.ts';
 import { ISMN_VALID_GS1, ISMN_VALID_REGISTRATION_GROUPS } from '../../constants/monograph/ismn-constants.ts';
 
-import { getCurrentTime, validateRowsUpdatedExact } from '../shared-interface-utils.ts';
+import {
+  finalizeTransaction,
+  getCurrentTime,
+  getTransaction,
+  validateRowsUpdatedExact,
+} from '../shared-interface-utils.ts';
 
 import { getKysely } from '../../db/database.ts';
 
@@ -63,60 +68,69 @@ export async function getBatchIsmnIdentifierIds(
   return ismnIdentifiers.map(({ id }) => id);
 }
 
-export async function getAssignableIsmnIdentifierString(manifestationId: number) {
-  const db = getKysely();
-  const manifestation = await db
-    .selectFrom('monograph_publication_manifestation')
-    .leftJoin(
-      'monograph_publication_expression',
-      'monograph_publication_expression.id',
-      'monograph_publication_manifestation.monograph_publication_expression_id',
-    )
-    .leftJoin(
-      'monograph_publication',
-      'monograph_publication.id',
-      'monograph_publication_expression.monograph_publication_id',
-    )
-    .select(['monograph_publication_manifestation.id', 'monograph_publication_manifestation.cancelled'])
-    .select('monograph_publication.monograph_publisher_id as monograph_publisher_id')
-    .where('monograph_publication_manifestation.id', '=', manifestationId)
-    .executeTakeFirstOrThrow();
+export async function getAssignableIsmnIdentifierString(manifestationId: number, trx?: Transaction<Database>) {
+  const ctx = await getTransaction(trx);
 
-  // Sanity check: monograph publisher id must exist for manifestation
-  if (!manifestation.monograph_publisher_id) {
-    throw new Error(`Monograph publisher was not defined for manifestation id ${manifestationId}`, {
-      cause: 'No publisher defined',
-    });
+  try {
+    const manifestation = await ctx.transaction
+      .selectFrom('monograph_publication_manifestation')
+      .leftJoin(
+        'monograph_publication_expression',
+        'monograph_publication_expression.id',
+        'monograph_publication_manifestation.monograph_publication_expression_id',
+      )
+      .leftJoin(
+        'monograph_publication',
+        'monograph_publication.id',
+        'monograph_publication_expression.monograph_publication_id',
+      )
+      .select(['monograph_publication_manifestation.id', 'monograph_publication_manifestation.cancelled'])
+      .select('monograph_publication.monograph_publisher_id as monograph_publisher_id')
+      .where('monograph_publication_manifestation.id', '=', manifestationId)
+      .forUpdate()
+      .executeTakeFirstOrThrow();
+
+    // Sanity check: monograph publisher id must exist for manifestation
+    if (!manifestation.monograph_publisher_id) {
+      throw new Error(`Monograph publisher was not defined for manifestation id ${manifestationId}`, {
+        cause: 'No publisher defined',
+      });
+    }
+
+    // Sanity check: cannot assign ISMN for cancelled manifestation
+    if (manifestation.cancelled) {
+      throw new Error(`Monograph publication manifestation id ${manifestationId} is cancelled`, {
+        cause: 'Manifestation cancelled',
+      });
+    }
+
+    const [ismnIdentifier] = await ctx.transaction
+      .selectFrom('ismn_identifier')
+      .leftJoin('ismn_publisher_range', 'ismn_publisher_range.id', 'ismn_identifier.ismn_publisher_range_id')
+      .select(['ismn_identifier.id', 'ismn_identifier.ismn_publisher_range_id', 'ismn_identifier.identifier'])
+      .select('ismn_publisher_range.monograph_publisher_id as monograph_publisher_id')
+      .where('monograph_publisher_id', '=', manifestation.monograph_publisher_id)
+      .where('ismn_identifier.monograph_publication_manifestation_id', 'is', null)
+      .where('ismn_identifier.monograph_identifier_batch_id', 'is', null)
+      .forUpdate()
+      .orderBy('ismn_identifier.ismn_publisher_range_id', 'asc') // Do not alter: Use identifiers from earliest available range first
+      .orderBy('ismn_identifier.identifier', 'asc') // Do not alter: use identifiers in order without trusting the ID - since item numbers are padded the order should always be preserved by default natural sort assuming sort is done one character at time
+      .limit(1)
+      .execute();
+
+    if (!ismnIdentifier) {
+      throw new Error(
+        'Could not provide ISMN identifier for manifestation as no ISMN identifiers are available for the given publisher to assign currently.',
+        { cause: 'Inadequate number of identifiers' },
+      );
+    }
+
+    await finalizeTransaction(ctx, true);
+    return ismnIdentifier.identifier;
+  } catch (error) {
+    await finalizeTransaction(ctx, false);
+    throw error;
   }
-
-  // Sanity check: cannot assign ISMN for cancelled manifestation
-  if (manifestation.cancelled) {
-    throw new Error(`Monograph publication manifestation id ${manifestationId} is cancelled`, {
-      cause: 'Manifestation cancelled',
-    });
-  }
-
-  const [ismnIdentifier] = await db
-    .selectFrom('ismn_identifier')
-    .leftJoin('ismn_publisher_range', 'ismn_publisher_range.id', 'ismn_identifier.ismn_publisher_range_id')
-    .select(['ismn_identifier.id', 'ismn_identifier.ismn_publisher_range_id', 'ismn_identifier.identifier'])
-    .select('ismn_publisher_range.monograph_publisher_id as monograph_publisher_id')
-    .where('monograph_publisher_id', '=', manifestation.monograph_publisher_id)
-    .where('ismn_identifier.monograph_publication_manifestation_id', 'is', null)
-    .where('ismn_identifier.monograph_identifier_batch_id', 'is', null)
-    .orderBy('ismn_identifier.ismn_publisher_range_id', 'asc') // Do not alter: Use identifiers from earliest available range first
-    .orderBy('ismn_identifier.identifier', 'asc') // Do not alter: use identifiers in order without trusting the ID - since item numbers are padded the order should always be preserved by default natural sort assuming sort is done one character at time
-    .limit(1)
-    .execute();
-
-  if (!ismnIdentifier) {
-    throw new Error(
-      'Could not provide ISMN identifier for manifestation as no ISMN identifiers are available for the given publisher to assign currently.',
-      { cause: 'Inadequate number of identifiers' },
-    );
-  }
-
-  return ismnIdentifier.identifier;
 }
 
 export async function assignIsmnIdentifier(
