@@ -2,6 +2,6 @@
   "type": "about:blank",
   "status": 409,
   "title": "Conflict",
-  "detail": "Publisher request manifestation has identifier assigned and thus the request cannot be rejected.",
+  "detail": "Cannot change request to REJECTED since there are 1 manifestations associated with request that have identifiers",
   "instance": "/v2/monograph/publication-requests/1/reject"
 }

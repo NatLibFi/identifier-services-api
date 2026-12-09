@@ -2,6 +2,6 @@
   "type": "about:blank",
   "status": 409,
   "title": "Conflict",
-  "detail": "Publisher does not have enough available identifiers for request to be approved.",
+  "detail": "Could not provide as many ISBN identifiers that were asked. Only 1 are available for the publisher to assign currently.",
   "instance": "/v2/monograph/publication-requests/1/approve"
 }

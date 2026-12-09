@@ -2,6 +2,6 @@
   "type": "about:blank",
   "status": 409,
   "title": "Conflict",
-  "detail": "Publication request has had messages sent regarding it already.",
+  "detail": "Cannot change request to REJECTED since messages have been sent regarding the request",
   "instance": "/v2/monograph/publication-requests/1/reject"
 }

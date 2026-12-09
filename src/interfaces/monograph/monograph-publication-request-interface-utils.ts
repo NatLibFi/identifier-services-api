@@ -308,7 +308,7 @@ export function getDbPublicationManifestationEntriesV1(
   const printingInformation = printingHouse // Generate printing_information entry only if printing_house information is available
     ? [
         {
-          printing_house: printingHouse ?? null,
+          printing_house: printingHouse,
           printing_house_city: printingHouseCity ?? null,
           copies: copies ?? null,
         },
@@ -427,21 +427,15 @@ export async function changePublicationRequestPublisher(
     throw new ApiError(
       HttpStatus.CONFLICT,
       'Conflict',
-      `Out of sync error between publication request and publication has resulted into discarding the update: publicatino request has publisher id of ${publicationRequest.monograph_publisher_id} and publication has publisher id of ${publication.monograph_publisher_id}`,
+      `Out of sync error between publication request and publication has resulted into discarding the update: publication request has publisher id of ${publicationRequest.monograph_publisher_id} and publication has publisher id of ${publication.monograph_publisher_id}`,
     );
   }
 
   const updateDoc: {
     monograph_publisher_id: number | null;
-    request_state?: string;
   } = {
     monograph_publisher_id: newPublisherId,
   };
-
-  // Auto-update request state if need be
-  if (publicationRequest.request_state === MONOGRAPH_PUBLICATION_REQUEST_STATES.NEW) {
-    updateDoc.request_state = MONOGRAPH_PUBLICATION_REQUEST_STATES.IN_PROCESS;
-  }
 
   await db.transaction().execute(async (trx) => {
     // Change publisher for the request
@@ -507,7 +501,9 @@ export async function changeMonographPublicationRequestState(
   );
 
   if (newState === MONOGRAPH_PUBLICATION_REQUEST_STATES.ACCEPTED && unprocessedManifestations.length > 0) {
-    throw new Error(
+    throw new ApiError(
+      HttpStatus.CONFLICT,
+      'Conflict',
       `Cannot mark request as ACCEPTED since there are ${unprocessedManifestations.length} unprocessed manifestations`,
     );
   }
@@ -524,9 +520,10 @@ export async function changeMonographPublicationRequestState(
   const stateDisallowsManifestationsWithIdentifiers = disallowManifestationWithIdentifierStates.includes(newState);
 
   if (stateDisallowsManifestationsWithIdentifiers && manifestationsWithIdentifier.length > 0) {
-    throw new Error(
+    throw new ApiError(
+      HttpStatus.CONFLICT,
+      'Conflict',
       `Cannot change request to ${newState} since there are ${manifestationsWithIdentifier.length} manifestations associated with request that have identifiers`,
-      { cause: 'Manifestation has identifier' },
     );
   }
 
@@ -555,10 +552,12 @@ export async function changeMonographPublicationRequestState(
     relatedMessageSentNumber += numManifestationMessages;
   }
 
-  if (relatedMessageSentNumber > 0 && newState !== 'ACCEPTED') {
-    throw new Error(`Cannot change request to ${newState} since messages have been sent regarding the request`, {
-      cause: 'Request has messages',
-    });
+  if (relatedMessageSentNumber > 0 && newState !== MONOGRAPH_PUBLICATION_REQUEST_STATES.ACCEPTED) {
+    throw new ApiError(
+      HttpStatus.CONFLICT,
+      'Conflict',
+      `Cannot change request to ${newState} since messages have been sent regarding the request`,
+    );
   }
 
   const updateResult = await trx
@@ -571,9 +570,7 @@ export async function changeMonographPublicationRequestState(
     .where('id', '=', monographPublicationRequestId)
     .executeTakeFirstOrThrow();
 
-  if (Number(updateResult.numUpdatedRows) !== 1) {
-    throw new Error('Unexpected number of rows would have been updated. Throw error to initialize rollback.');
-  }
+  validateRowsUpdatedExact(updateResult, 1);
 
   return;
 }

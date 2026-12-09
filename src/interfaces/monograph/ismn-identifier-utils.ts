@@ -1,8 +1,11 @@
 import type { Transaction } from 'kysely';
 
+import HttpStatus from 'http-status';
+
 import { MONOGRAPH_EXPRESSION_TYPES } from '../../constants.ts';
 import { ISMN_VALID_GS1, ISMN_VALID_REGISTRATION_GROUPS } from '../../constants/monograph/ismn-constants.ts';
 
+import { ApiError } from '../../utils/api-error.ts';
 import {
   finalizeTransaction,
   getCurrentTime,
@@ -31,9 +34,10 @@ export async function getAssignableIsmnIdentifierStrings(monographPublisherId: n
     .execute();
 
   if (ismnIdentifiers.length < numberOfIdentifiers) {
-    throw new Error(
+    throw new ApiError(
+      HttpStatus.CONFLICT,
+      'Conflict',
       `Could not provide as many ISMN identifiers that were asked. Only ${ismnIdentifiers.length} are available for the publisher to assign currently.`,
-      { cause: 'Inadequate number of identifiers' },
     );
   }
 
@@ -151,9 +155,10 @@ export async function assignIsmnIdentifier(
 
   // Sanity check: monograph publisher id must exist for identifier
   if (!ismnIdentifier.monograph_publisher_id) {
-    throw new Error(
+    throw new ApiError(
+      HttpStatus.CONFLICT,
+      'Conflict',
       `Monograph publisher was not defined for ISMN identifier ${identifierString} (id ${ismnIdentifier.id})`,
-      { cause: 'ISMN does not belong to given publisher' },
     );
   }
 

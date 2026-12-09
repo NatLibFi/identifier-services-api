@@ -7,7 +7,6 @@ import {
 } from '../../constants.ts';
 
 import { ApiError } from '../../utils/api-error.ts';
-import { getApplicationLogger } from '../../utils/logging.ts';
 import {
   getCurrentTime,
   removeUndefinedProperties,
@@ -236,7 +235,6 @@ export async function searchMonographPublicationRequest(searchParameters: Search
 }
 
 export async function approveMonographPublicationRequest(id: number, user: RequestUser) {
-  const logger = getApplicationLogger();
   const db = getKysely();
 
   const monographPublicationRequest = await db
@@ -338,25 +336,11 @@ export async function approveMonographPublicationRequest(id: number, user: Reque
       );
     });
   } catch (error) {
-    const hasDetails = error instanceof Error;
-    if (!hasDetails) {
-      throw new ApiError(
-        HttpStatus.INTERNAL_SERVER_ERROR,
-        'Internal server error',
-        'Unknown error occurred during monograph publication request approval.',
-      );
-    }
-
-    if (error.cause === 'Inadequate number of identifiers') {
-      throw new ApiError(
-        HttpStatus.CONFLICT,
-        'Conflict',
-        'Publisher does not have enough available identifiers for request to be approved.',
-      );
-    }
-
     // Catch-all in case some cause is added to function but forgotten to add here
-    logger.warn(`Underlying cause for error: ${error.cause}`);
+    if (error instanceof ApiError) {
+      throw error;
+    }
+
     throw new ApiError(
       HttpStatus.INTERNAL_SERVER_ERROR,
       'Internal server error',
@@ -368,7 +352,6 @@ export async function approveMonographPublicationRequest(id: number, user: Reque
 }
 
 export async function rejectMonographPublicationRequest(id: number, user: RequestUser) {
-  const logger = getApplicationLogger();
   const db = getKysely();
 
   const monographPublicationRequest = await db
@@ -388,29 +371,11 @@ export async function rejectMonographPublicationRequest(id: number, user: Reques
       await changeMonographPublicationRequestState(id, MONOGRAPH_PUBLICATION_REQUEST_STATES.REJECTED, trx, user);
     });
   } catch (error) {
-    const hasDetails = error instanceof Error;
-    if (!hasDetails) {
-      throw new ApiError(HttpStatus.INTERNAL_SERVER_ERROR, 'Internal server error', 'Unknown error has occurred.');
-    }
-
-    if (error.cause === 'Manifestation has identifier') {
-      throw new ApiError(
-        HttpStatus.CONFLICT,
-        'Conflict',
-        'Publisher request manifestation has identifier assigned and thus the request cannot be rejected.',
-      );
-    }
-
-    if (error.cause === 'Request has messages') {
-      throw new ApiError(
-        HttpStatus.CONFLICT,
-        'Conflict',
-        'Publication request has had messages sent regarding it already.',
-      );
+    if (error instanceof ApiError) {
+      throw error;
     }
 
     // Catch-all in case some cause is added to function but forgotten to add here
-    logger.warn(`Underlying cause for error: ${error.cause}`);
     throw new ApiError(
       HttpStatus.INTERNAL_SERVER_ERROR,
       'Internal server error',
@@ -422,7 +387,6 @@ export async function rejectMonographPublicationRequest(id: number, user: Reques
 }
 
 export async function reprocessMonographPublicationRequest(id: number, user: RequestUser) {
-  const logger = getApplicationLogger();
   const db = getKysely();
 
   const monographPublicationRequest = await db
@@ -442,21 +406,11 @@ export async function reprocessMonographPublicationRequest(id: number, user: Req
       await changeMonographPublicationRequestState(id, MONOGRAPH_PUBLICATION_REQUEST_STATES.IN_PROCESS, trx, user);
     });
   } catch (error) {
-    const hasDetails = error instanceof Error;
-    if (!hasDetails) {
-      throw new ApiError(HttpStatus.INTERNAL_SERVER_ERROR, 'Internal server error', 'Unknown error has occurred.');
-    }
-
-    if (error.cause === 'Request has messages') {
-      throw new ApiError(
-        HttpStatus.CONFLICT,
-        'Conflict',
-        'Publication request has had messages sent regarding it already.',
-      );
+    if (error instanceof ApiError) {
+      throw error;
     }
 
     // Catch-all in case some cause is added to function but forgotten to add here
-    logger.warn(`Underlying cause for error: ${error.cause}`);
     throw new ApiError(
       HttpStatus.INTERNAL_SERVER_ERROR,
       'Internal server error',
@@ -468,7 +422,6 @@ export async function reprocessMonographPublicationRequest(id: number, user: Req
 }
 
 export async function restoreMonographPublicationRequestToNew(id: number, user: RequestUser) {
-  const logger = getApplicationLogger();
   const db = getKysely();
 
   const monographPublicationRequest = await db
@@ -493,29 +446,11 @@ export async function restoreMonographPublicationRequestToNew(id: number, user: 
       await changeMonographPublicationRequestState(id, MONOGRAPH_PUBLICATION_REQUEST_STATES.NEW, trx, user);
     });
   } catch (error) {
-    const hasDetails = error instanceof Error;
-    if (!hasDetails) {
-      throw new ApiError(HttpStatus.INTERNAL_SERVER_ERROR, 'Internal server error', 'Unknown error has occurred.');
-    }
-
-    if (error.cause === 'Request has messages') {
-      throw new ApiError(
-        HttpStatus.CONFLICT,
-        'Conflict',
-        'Publication request has had messages sent regarding it already.',
-      );
-    }
-
-    if (error.cause === 'Manifestation has identifier') {
-      throw new ApiError(
-        HttpStatus.CONFLICT,
-        'Conflict',
-        'Publisher request manifestation has identifier assigned and thus the request cannot be set to NEW.',
-      );
+    if (error instanceof ApiError) {
+      throw error;
     }
 
     // Catch-all in case some cause is added to function but forgotten to add here
-    logger.warn(`Underlying cause for error: ${error.cause}`);
     throw new ApiError(
       HttpStatus.INTERNAL_SERVER_ERROR,
       'Internal server error',
