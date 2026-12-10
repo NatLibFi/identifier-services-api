@@ -8,7 +8,9 @@ import {
 
 import { ApiError } from '../../utils/api-error.ts';
 import {
+  finalizeTransaction,
   getCurrentTime,
+  getTransaction,
   removeUndefinedProperties,
   validateGetById,
   validateRowsUpdatedExact,
@@ -235,228 +237,211 @@ export async function searchMonographPublicationRequest(searchParameters: Search
 }
 
 export async function approveMonographPublicationRequest(id: number, user: RequestUser) {
-  const db = getKysely();
-
-  const monographPublicationRequest = await db
-    .selectFrom('monograph_publication_request')
-    .selectAll()
-    .where('monograph_publication_request.id', '=', id)
-    .execute();
-
-  const validMonographPublicationRequest = validateGetById(monographPublicationRequest);
-
-  if (validMonographPublicationRequest.request_state === MONOGRAPH_PUBLICATION_REQUEST_STATES.ACCEPTED) {
-    throw new ApiError(HttpStatus.CONFLICT, 'Conflict', 'Publication request has already been approved.');
-  }
-
-  const publisherId = validMonographPublicationRequest.monograph_publisher_id;
-  if (!publisherId) {
-    throw new ApiError(
-      HttpStatus.CONFLICT,
-      'Conflict',
-      'Cannot accept request that is not associated with monograph publisher.',
-    );
-  }
-
-  const publication = await readMonographPublication(validMonographPublicationRequest.monograph_publication_id);
-
-  const manifestationsRequiringIdentifier = publication.expressions.reduce((p: Record<string, number[]>, n) => {
-    const identifierType =
-      n.expression_type === MONOGRAPH_EXPRESSION_TYPES.SHEET_MUSIC
-        ? MONOGRAPH_IDENTIFIERS.ISMN
-        : MONOGRAPH_IDENTIFIERS.ISBN;
-
-    // Process only manifestations that:
-    //   1. Belong to publication request
-    //   2. Are not cancelled
-    //   3. Do not yet have identifier assigned to them
-    const unprocessedRequestManifestationIds = n.manifestations
-      .filter(
-        (m) => m.monograph_publication_request_id === id && !m.cancelled && !m.isbn_identifier && !m.ismn_identifier,
-      )
-      .map(({ id }) => id);
-
-    if (p[identifierType]) {
-      p[identifierType] = p[identifierType].concat(unprocessedRequestManifestationIds);
-    } else {
-      p[identifierType] = unprocessedRequestManifestationIds;
-    }
-
-    return p;
-  }, {});
+  const ctx = await getTransaction();
 
   try {
-    await db.transaction().execute(async (trx) => {
-      const manifestationsRequiringIsbn = manifestationsRequiringIdentifier[MONOGRAPH_IDENTIFIERS.ISBN];
-      const manifestationsRequiringIsmn = manifestationsRequiringIdentifier[MONOGRAPH_IDENTIFIERS.ISMN];
+    const monographPublicationRequest = await ctx.transaction
+      .selectFrom('monograph_publication_request')
+      .selectAll()
+      .where('monograph_publication_request.id', '=', id)
+      .forUpdate()
+      .execute();
 
-      // Assign ISBN for all manifestations requiring one that are not cancelled
-      if (manifestationsRequiringIsbn) {
-        const isbnIdentifiers = await getAssignableIsbnIdentifierStrings(
-          publisherId,
-          manifestationsRequiringIsbn.length,
-        );
+    const validMonographPublicationRequest = validateGetById(monographPublicationRequest);
 
-        await Promise.all(
-          manifestationsRequiringIsbn.map(async (manifestationId, idx) => {
-            const identifierString = isbnIdentifiers[idx];
-            if (!identifierString) {
-              throw new Error('Unexpected error during allocating identifier: identifier string does not exist');
-            }
-
-            await assignIsbnIdentifier(manifestationId, identifierString, trx, user);
-          }),
-        );
-      }
-
-      // Assign ISMN for all manifestations requiring one that are not cancelled
-      if (manifestationsRequiringIsmn) {
-        const ismnIdentifiers = await getAssignableIsmnIdentifierStrings(
-          publisherId,
-          manifestationsRequiringIsmn.length,
-        );
-
-        await Promise.all(
-          manifestationsRequiringIsmn.map(async (manifestationId, idx) => {
-            const identifierString = ismnIdentifiers[idx];
-            if (!identifierString) {
-              throw new Error('Unexpected error during allocating identifier: identifier string does not exist');
-            }
-
-            await assignIsmnIdentifier(manifestationId, identifierString, trx, user);
-          }),
-        );
-      }
-
-      await changeMonographPublicationRequestState(
-        validMonographPublicationRequest.id,
-        MONOGRAPH_PUBLICATION_REQUEST_STATES.ACCEPTED,
-        trx,
-        user,
-      );
-    });
-  } catch (error) {
-    // Catch-all in case some cause is added to function but forgotten to add here
-    if (error instanceof ApiError) {
-      throw error;
+    if (validMonographPublicationRequest.request_state === MONOGRAPH_PUBLICATION_REQUEST_STATES.ACCEPTED) {
+      throw new ApiError(HttpStatus.CONFLICT, 'Conflict', 'Publication request has already been approved.');
     }
 
-    throw new ApiError(
-      HttpStatus.INTERNAL_SERVER_ERROR,
-      'Internal server error',
-      'Unknown error occurred during monograph publication request approval.',
-    );
-  }
+    const publisherId = validMonographPublicationRequest.monograph_publisher_id;
+    if (!publisherId) {
+      throw new ApiError(
+        HttpStatus.CONFLICT,
+        'Conflict',
+        'Cannot accept request that is not associated with monograph publisher.',
+      );
+    }
 
-  return;
+    const publication = await readMonographPublication(
+      validMonographPublicationRequest.monograph_publication_id,
+      ctx.transaction,
+    );
+
+    const manifestationsRequiringIdentifier = publication.expressions.reduce((p: Record<string, number[]>, n) => {
+      const identifierType =
+        n.expression_type === MONOGRAPH_EXPRESSION_TYPES.SHEET_MUSIC
+          ? MONOGRAPH_IDENTIFIERS.ISMN
+          : MONOGRAPH_IDENTIFIERS.ISBN;
+
+      // Process only manifestations that:
+      //   1. Belong to publication request
+      //   2. Are not cancelled
+      //   3. Do not yet have identifier assigned to them
+      const unprocessedRequestManifestationIds = n.manifestations
+        .filter(
+          (m) => m.monograph_publication_request_id === id && !m.cancelled && !m.isbn_identifier && !m.ismn_identifier,
+        )
+        .map(({ id }) => id);
+
+      if (p[identifierType]) {
+        p[identifierType] = p[identifierType].concat(unprocessedRequestManifestationIds);
+      } else {
+        p[identifierType] = unprocessedRequestManifestationIds;
+      }
+
+      return p;
+    }, {});
+
+    const manifestationsRequiringIsbn = manifestationsRequiringIdentifier[MONOGRAPH_IDENTIFIERS.ISBN];
+    const manifestationsRequiringIsmn = manifestationsRequiringIdentifier[MONOGRAPH_IDENTIFIERS.ISMN];
+
+    // Assign ISBN for all manifestations requiring one that are not cancelled
+    if (manifestationsRequiringIsbn) {
+      const isbnIdentifiers = await getAssignableIsbnIdentifierStrings(
+        publisherId,
+        manifestationsRequiringIsbn.length,
+        ctx.transaction,
+      );
+
+      await Promise.all(
+        manifestationsRequiringIsbn.map(async (manifestationId, idx) => {
+          const identifierString = isbnIdentifiers[idx];
+          if (!identifierString) {
+            throw new Error('Unexpected error during allocating identifier: identifier string does not exist');
+          }
+
+          await assignIsbnIdentifier(manifestationId, identifierString, ctx.transaction, user);
+        }),
+      );
+    }
+
+    // Assign ISMN for all manifestations requiring one that are not cancelled
+    if (manifestationsRequiringIsmn) {
+      const ismnIdentifiers = await getAssignableIsmnIdentifierStrings(
+        publisherId,
+        manifestationsRequiringIsmn.length,
+        ctx.transaction,
+      );
+
+      await Promise.all(
+        manifestationsRequiringIsmn.map(async (manifestationId, idx) => {
+          const identifierString = ismnIdentifiers[idx];
+          if (!identifierString) {
+            throw new Error('Unexpected error during allocating identifier: identifier string does not exist');
+          }
+
+          await assignIsmnIdentifier(manifestationId, identifierString, ctx.transaction, user);
+        }),
+      );
+    }
+
+    await changeMonographPublicationRequestState(
+      validMonographPublicationRequest.id,
+      MONOGRAPH_PUBLICATION_REQUEST_STATES.ACCEPTED,
+      ctx.transaction,
+      user,
+    );
+
+    await finalizeTransaction(ctx, true);
+    return;
+  } catch (error) {
+    await finalizeTransaction(ctx, false);
+    throw error;
+  }
 }
 
 export async function rejectMonographPublicationRequest(id: number, user: RequestUser) {
-  const db = getKysely();
-
-  const monographPublicationRequest = await db
-    .selectFrom('monograph_publication_request')
-    .selectAll()
-    .where('monograph_publication_request.id', '=', id)
-    .execute();
-
-  const validMonographPublicationRequest = validateGetById(monographPublicationRequest);
-
-  if (validMonographPublicationRequest.request_state === MONOGRAPH_PUBLICATION_REQUEST_STATES.REJECTED) {
-    throw new ApiError(HttpStatus.CONFLICT, 'Conflict', 'Publication request has already been rejected.');
-  }
+  const ctx = await getTransaction();
 
   try {
-    await db.transaction().execute(async (trx) => {
-      await changeMonographPublicationRequestState(id, MONOGRAPH_PUBLICATION_REQUEST_STATES.REJECTED, trx, user);
-    });
-  } catch (error) {
-    if (error instanceof ApiError) {
-      throw error;
+    const monographPublicationRequest = await ctx.transaction
+      .selectFrom('monograph_publication_request')
+      .selectAll()
+      .where('monograph_publication_request.id', '=', id)
+      .forUpdate()
+      .execute();
+
+    const validMonographPublicationRequest = validateGetById(monographPublicationRequest);
+
+    if (validMonographPublicationRequest.request_state === MONOGRAPH_PUBLICATION_REQUEST_STATES.REJECTED) {
+      throw new ApiError(HttpStatus.CONFLICT, 'Conflict', 'Publication request has already been rejected.');
     }
 
-    // Catch-all in case some cause is added to function but forgotten to add here
-    throw new ApiError(
-      HttpStatus.INTERNAL_SERVER_ERROR,
-      'Internal server error',
-      'Unknown error occurred during monograph publication request reprocess rejection.',
+    await changeMonographPublicationRequestState(
+      id,
+      MONOGRAPH_PUBLICATION_REQUEST_STATES.REJECTED,
+      ctx.transaction,
+      user,
     );
-  }
 
-  return;
+    await finalizeTransaction(ctx, true);
+    return;
+  } catch (error) {
+    await finalizeTransaction(ctx, false);
+    throw error;
+  }
 }
 
 export async function reprocessMonographPublicationRequest(id: number, user: RequestUser) {
-  const db = getKysely();
-
-  const monographPublicationRequest = await db
-    .selectFrom('monograph_publication_request')
-    .selectAll()
-    .where('monograph_publication_request.id', '=', id)
-    .execute();
-
-  const validMonographPublicationRequest = validateGetById(monographPublicationRequest);
-
-  if (validMonographPublicationRequest.request_state === MONOGRAPH_PUBLICATION_REQUEST_STATES.IN_PROCESS) {
-    throw new ApiError(HttpStatus.CONFLICT, 'Conflict', 'Publication request is already in process state.');
-  }
+  const ctx = await getTransaction();
 
   try {
-    await db.transaction().execute(async (trx) => {
-      await changeMonographPublicationRequestState(id, MONOGRAPH_PUBLICATION_REQUEST_STATES.IN_PROCESS, trx, user);
-    });
-  } catch (error) {
-    if (error instanceof ApiError) {
-      throw error;
+    const monographPublicationRequest = await ctx.transaction
+      .selectFrom('monograph_publication_request')
+      .selectAll()
+      .where('monograph_publication_request.id', '=', id)
+      .forUpdate()
+      .execute();
+
+    const validMonographPublicationRequest = validateGetById(monographPublicationRequest);
+
+    if (validMonographPublicationRequest.request_state === MONOGRAPH_PUBLICATION_REQUEST_STATES.IN_PROCESS) {
+      throw new ApiError(HttpStatus.CONFLICT, 'Conflict', 'Publication request is already in process state.');
     }
 
-    // Catch-all in case some cause is added to function but forgotten to add here
-    throw new ApiError(
-      HttpStatus.INTERNAL_SERVER_ERROR,
-      'Internal server error',
-      'Unknown error occurred during monograph publication request reprocess assignation.',
+    await changeMonographPublicationRequestState(
+      id,
+      MONOGRAPH_PUBLICATION_REQUEST_STATES.IN_PROCESS,
+      ctx.transaction,
+      user,
     );
-  }
 
-  return;
+    await finalizeTransaction(ctx, true);
+    return;
+  } catch (error) {
+    await finalizeTransaction(ctx, false);
+    throw error;
+  }
 }
 
 export async function restoreMonographPublicationRequestToNew(id: number, user: RequestUser) {
-  const db = getKysely();
-
-  const monographPublicationRequest = await db
-    .selectFrom('monograph_publication_request')
-    .selectAll()
-    .where('monograph_publication_request.id', '=', id)
-    .execute();
-
-  const validMonographPublicationRequest = validateGetById(monographPublicationRequest);
-
-  // Only requests in IN_PROCESS state may be restored to new state
-  if (validMonographPublicationRequest.request_state !== MONOGRAPH_PUBLICATION_REQUEST_STATES.IN_PROCESS) {
-    throw new ApiError(
-      HttpStatus.CONFLICT,
-      'Conflict',
-      `Publication request cannot be restored to "new" when it is in ${validMonographPublicationRequest.request_state} state.`,
-    );
-  }
+  const ctx = await getTransaction();
 
   try {
-    await db.transaction().execute(async (trx) => {
-      await changeMonographPublicationRequestState(id, MONOGRAPH_PUBLICATION_REQUEST_STATES.NEW, trx, user);
-    });
-  } catch (error) {
-    if (error instanceof ApiError) {
-      throw error;
+    const monographPublicationRequest = await ctx.transaction
+      .selectFrom('monograph_publication_request')
+      .selectAll()
+      .where('monograph_publication_request.id', '=', id)
+      .forUpdate()
+      .execute();
+
+    const validMonographPublicationRequest = validateGetById(monographPublicationRequest);
+
+    // Only requests in IN_PROCESS state may be restored to new state
+    if (validMonographPublicationRequest.request_state !== MONOGRAPH_PUBLICATION_REQUEST_STATES.IN_PROCESS) {
+      throw new ApiError(
+        HttpStatus.CONFLICT,
+        'Conflict',
+        `Publication request cannot be restored to "new" when it is in ${validMonographPublicationRequest.request_state} state.`,
+      );
     }
 
-    // Catch-all in case some cause is added to function but forgotten to add here
-    throw new ApiError(
-      HttpStatus.INTERNAL_SERVER_ERROR,
-      'Internal server error',
-      'Unknown error occurred during monograph publication request reprocess assignation.',
-    );
-  }
+    await changeMonographPublicationRequestState(id, MONOGRAPH_PUBLICATION_REQUEST_STATES.NEW, ctx.transaction, user);
+    await finalizeTransaction(ctx, true);
 
-  return;
+    return;
+  } catch (error) {
+    await finalizeTransaction(ctx, false);
+    throw error;
+  }
 }

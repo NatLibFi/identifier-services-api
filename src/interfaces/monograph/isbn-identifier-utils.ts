@@ -13,35 +13,47 @@ import {
   validateRowsUpdatedExact,
 } from '../shared-interface-utils.ts';
 
-import { getKysely } from '../../db/database.ts';
-
 import type { Database } from '../../db/types.ts';
 import type { RequestUser } from '../../generic-types.ts';
 
-export async function getAssignableIsbnIdentifierStrings(monographPublisherId: number, numberOfIdentifiers: number) {
-  const db = getKysely();
-  const isbnIdentifiers = await db
-    .selectFrom('isbn_identifier')
-    .leftJoin('isbn_publisher_range', 'isbn_publisher_range.id', 'isbn_identifier.isbn_publisher_range_id')
-    .selectAll('isbn_identifier')
-    .select('isbn_publisher_range.monograph_publisher_id as monograph_publisher_id')
-    .where('monograph_publisher_id', '=', monographPublisherId)
-    .where('isbn_identifier.monograph_publication_manifestation_id', 'is', null)
-    .where('isbn_identifier.monograph_identifier_batch_id', 'is', null)
-    .orderBy('isbn_identifier.isbn_publisher_range_id', 'asc') // Do not alter: Use identifiers from earliest available range first
-    .orderBy('isbn_identifier.identifier', 'asc') // Do not alter: use identifiers in order without trusting the ID - since item numbers are padded the order should always be preserved by default natural sort assuming sort is done one character at time
-    .limit(numberOfIdentifiers)
-    .execute();
+export async function getAssignableIsbnIdentifierStrings(
+  monographPublisherId: number,
+  numberOfIdentifiers: number,
+  trx: Transaction<Database>,
+) {
+  const ctx = await getTransaction(trx);
 
-  if (isbnIdentifiers.length < numberOfIdentifiers) {
-    throw new ApiError(
-      HttpStatus.CONFLICT,
-      'Conflict',
-      `Could not provide as many ISBN identifiers that were asked. Only ${isbnIdentifiers.length} are available for the publisher to assign currently.`,
-    );
+  try {
+    const isbnIdentifiers = await ctx.transaction
+      .selectFrom('isbn_identifier')
+      .leftJoin('isbn_publisher_range', 'isbn_publisher_range.id', 'isbn_identifier.isbn_publisher_range_id')
+      .selectAll('isbn_identifier')
+      .select('isbn_publisher_range.monograph_publisher_id as monograph_publisher_id')
+      .where('monograph_publisher_id', '=', monographPublisherId)
+      .where('isbn_identifier.monograph_publication_manifestation_id', 'is', null)
+      .where('isbn_identifier.monograph_identifier_batch_id', 'is', null)
+      .orderBy('isbn_identifier.isbn_publisher_range_id', 'asc') // Do not alter: Use identifiers from earliest available range first
+      .orderBy('isbn_identifier.identifier', 'asc') // Do not alter: use identifiers in order without trusting the ID - since item numbers are padded the order should always be preserved by default natural sort assuming sort is done one character at time
+      .forUpdate()
+      .limit(numberOfIdentifiers)
+      .execute();
+
+    if (isbnIdentifiers.length < numberOfIdentifiers) {
+      throw new ApiError(
+        HttpStatus.CONFLICT,
+        'Conflict',
+        `Could not provide as many ISBN identifiers that were asked. Only ${isbnIdentifiers.length} are available for the publisher to assign currently.`,
+      );
+    }
+
+    const result = isbnIdentifiers.map(({ identifier }) => identifier);
+    await finalizeTransaction(ctx, true);
+
+    return result;
+  } catch (error) {
+    await finalizeTransaction(ctx, false);
+    throw error;
   }
-
-  return isbnIdentifiers.map(({ identifier }) => identifier);
 }
 
 export async function getBatchIsbnIdentifierIds(
