@@ -342,7 +342,7 @@ export async function searchMonographPublisherWithRange(
 }
 
 export async function getJoinMsgSent(publisherId: number) {
-  const db = await getKysely();
+  const db = getKysely();
 
   const isbnResult = await db
     .selectFrom('monograph_message')
