@@ -48,7 +48,7 @@ export function getDbPublisherRequestArchiveEntry(
     distributors: publisherRequest.distributors,
     classifications: publisherRequest.classifications,
     classification_other: publisherRequest.classification_other,
-    created: getCurrentTime(),
+    created: publisherRequest.created,
     created_by: publisherRequest.created_by,
   };
 }
@@ -56,7 +56,7 @@ export function getDbPublisherRequestArchiveEntry(
 export function getDbPublisherRequestEntryV1(
   monographPublisherRequestCreateDocV1: CreateMonographPublisherRequestV1Http,
   user: RequestUser,
-): Insertable<MonographPublisherRequestInsert> {
+): MonographPublisherRequestInsert {
   const {
     officialName,
     otherNames,
@@ -78,7 +78,7 @@ export function getDbPublisherRequestEntryV1(
     classificationOther,
   } = monographPublisherRequestCreateDocV1;
 
-  const processedOtherNames = otherNames && otherNames.length > 0 ? otherNames.split(',') : [];
+  const processedOtherNames = otherNames && otherNames.length > 0 ? otherNames.split(',').map((v) => v.trim()) : [];
   const contactPersons = JSON.stringify([{ name: contactPerson, email: null }]);
 
   return {
@@ -109,7 +109,7 @@ export function getDbPublisherRequestEntryV1(
 }
 
 export function getDbPublisherRequestEntryV2(
-  monographPublisherRequestCreateDocV1: CreateMonographPublisherRequestV2Http,
+  monographPublisherRequestCreateDocV2: CreateMonographPublisherRequestV2Http,
   user: RequestUser,
 ): Insertable<MonographPublisherRequestInsert> {
   const {
@@ -131,7 +131,7 @@ export function getDbPublisherRequestEntryV2(
     distributors,
     classifications,
     classification_other,
-  } = monographPublisherRequestCreateDocV1;
+  } = monographPublisherRequestCreateDocV2;
 
   return {
     official_name,
