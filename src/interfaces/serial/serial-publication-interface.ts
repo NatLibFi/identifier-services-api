@@ -291,7 +291,7 @@ export async function createSerialPublication(
     publicationId = Number(publicationInsertResult.insertId);
 
     // Sanity check: return value cannot ever be other than number
-    if (!publicationId || typeof publicationId !== 'number') {
+    if (!publicationId || isNaN(publicationId)) {
       throw new Error('Publication ID for newly created publication was missing for some reason!');
     }
 
@@ -474,7 +474,7 @@ export async function assignSerialPublicationIssnIdentifier(
     }
 
     // Return using read interface for consistency
-    return readSerialPublication(publicationId);
+    return readSerialPublication(publicationId, trx);
   } catch (error) {
     // In case transaction was not provided, controlled transaction needs to be rollbacked manually
     if (controlledTransaction) {
@@ -522,7 +522,7 @@ export async function revokeSerialPublicationIssnIdentifier(
       );
     }
 
-    if (publication.status == SERIAL_PUBLICATION_STATUS.ISSN_FROZEN) {
+    if (publication.status === SERIAL_PUBLICATION_STATUS.ISSN_FROZEN) {
       throw new ApiError(
         HttpStatus.CONFLICT,
         'Conflict',
