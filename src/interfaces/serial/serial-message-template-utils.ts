@@ -35,6 +35,16 @@ async function constructIssnAssignedMessage(
     );
   }
 
+  // Verify at least one publication has ISSN
+  const numIssnPublications = serialPublicationRequest.publications.filter((p) => p.issn_identifier).length;
+  if (numIssnPublications < 1) {
+    throw new ApiError(
+      HttpStatus.CONFLICT,
+      'Conflict',
+      `Serial publication request id ${serialPublicationRequest.id} does not have publications with ISSN assigned.`,
+    );
+  }
+
   // Prioritize request information
   const publisherContactPerson = serialPublisher.contact_persons.length > 0 ? serialPublisher.contact_persons[0] : null;
   const contactPersonName = serialPublicationRequest.contact_person || publisherContactPerson?.name;
