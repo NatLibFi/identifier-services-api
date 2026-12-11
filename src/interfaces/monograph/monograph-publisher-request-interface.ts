@@ -1,4 +1,14 @@
-import { getCurrentTime, removeUndefinedProperties, validateGetById } from '../shared-interface-utils.ts';
+import {
+  finalizeTransaction,
+  getCurrentTime,
+  getTransaction,
+  removeUndefinedProperties,
+  validateGetById,
+  validateRowsDeleted,
+  validateRowsInserted,
+  validateRowsUpdatedExact,
+  validateRowsUpdatedMax,
+} from '../shared-interface-utils.ts';
 import {
   getDbPublisherRequestArchiveEntry,
   getDbPublisherRequestEntry,
@@ -122,17 +132,14 @@ export async function updateMonographPublisherRequest(
 
   const dbUpdateValues = removeUndefinedProperties<MonographPublisherRequestUpdate>(monographPublisherUpdateValues);
 
-  // Update within transaction to guarantee change of one row only
   await db.transaction().execute(async (trx) => {
-    const { numChangedRows } = await trx
+    const updateResult = await trx
       .updateTable('monograph_publisher_request')
       .set(dbUpdateValues)
       .where('id', '=', monographPublisherRequestId)
       .executeTakeFirstOrThrow();
 
-    if (Number(numChangedRows) !== 1) {
-      throw new Error('Update unexpectedly changed more than one row');
-    }
+    validateRowsUpdatedMax(updateResult, 1);
   });
 
   return readMonographPublisherRequest(monographPublisherRequestId);
@@ -170,54 +177,62 @@ export async function searchMonographPublisherRequest(searchParameters: SearchMo
 }
 
 export async function approveMonographPublisherRequest(monographPublisherRequestId: number, user: RequestUser) {
-  const db = getKysely();
+  const ctx = await getTransaction();
 
-  // Read to confirm monograph publisher request exists - this will also take care of returning 404
-  const monographPublisherRequest = await readMonographPublisherRequest(monographPublisherRequestId);
+  try {
+    // Read to confirm monograph publisher request exists - this will also take care of returning 404
+    const dbResult = await ctx.transaction
+      .selectFrom('monograph_publisher_request')
+      .selectAll()
+      .where('id', '=', monographPublisherRequestId)
+      .forUpdate()
+      .execute();
 
-  // Construct publisher registry entry
-  const monographPublisherRegistryEntry: MonographPublisherInsert = {
-    official_name: monographPublisherRequest.official_name,
-    other_names: JSON.stringify(monographPublisherRequest.other_names),
-    previous_names: JSON.stringify([]),
-    address: monographPublisherRequest.address,
-    zip: monographPublisherRequest.zip,
-    city: monographPublisherRequest.city,
-    phone: monographPublisherRequest.phone,
-    email: monographPublisherRequest.email,
-    www: monographPublisherRequest.www,
-    lang_code: monographPublisherRequest.lang_code,
-    contact_persons: JSON.stringify(monographPublisherRequest.contact_persons),
-    additional_info: monographPublisherRequest.additional_info,
-    year_quitted: null,
-    has_quitted: false,
-    frequency_current: monographPublisherRequest.frequency_current,
-    frequency_next: monographPublisherRequest.frequency_next,
-    affiliate_of: monographPublisherRequest.affiliate_of,
-    affiliates: monographPublisherRequest.affiliates,
-    distributor_of: monographPublisherRequest.distributor_of,
-    distributors: monographPublisherRequest.distributors,
-    classifications: JSON.stringify(monographPublisherRequest.classifications),
-    classification_other: monographPublisherRequest.classification_other,
-    promote_sorting: false,
-    created: getCurrentTime(),
-    created_by: user.id,
-    modified: getCurrentTime(),
-    modified_by: user.id,
-  };
+    const monographPublisherRequest = validateGetById<MonographPublisherRequestSelect>(dbResult);
 
-  // Update within transaction to simulatenously update archive entry association
-  const resultId = await db.transaction().execute(async (trx) => {
+    // Construct publisher registry entry
+    const monographPublisherRegistryEntry: MonographPublisherInsert = {
+      official_name: monographPublisherRequest.official_name,
+      other_names: JSON.stringify(monographPublisherRequest.other_names),
+      previous_names: JSON.stringify([]),
+      address: monographPublisherRequest.address,
+      zip: monographPublisherRequest.zip,
+      city: monographPublisherRequest.city,
+      phone: monographPublisherRequest.phone,
+      email: monographPublisherRequest.email,
+      www: monographPublisherRequest.www,
+      lang_code: monographPublisherRequest.lang_code,
+      contact_persons: JSON.stringify(monographPublisherRequest.contact_persons),
+      additional_info: monographPublisherRequest.additional_info,
+      year_quitted: null,
+      has_quitted: false,
+      frequency_current: monographPublisherRequest.frequency_current,
+      frequency_next: monographPublisherRequest.frequency_next,
+      affiliate_of: monographPublisherRequest.affiliate_of,
+      affiliates: monographPublisherRequest.affiliates,
+      distributor_of: monographPublisherRequest.distributor_of,
+      distributors: monographPublisherRequest.distributors,
+      classifications: JSON.stringify(monographPublisherRequest.classifications),
+      classification_other: monographPublisherRequest.classification_other,
+      promote_sorting: false,
+      created: getCurrentTime(),
+      created_by: user.id,
+      modified: getCurrentTime(),
+      modified_by: user.id,
+    };
+
     // 1. Insert entry to monograph_publisher table
-    const { insertId } = await trx
+    const insertResult = await ctx.transaction
       .insertInto('monograph_publisher')
       .values(monographPublisherRegistryEntry)
       .executeTakeFirstOrThrow();
 
-    const publisherId = Number(insertId);
+    validateRowsInserted(insertResult, 1);
+
+    const publisherId = Number(insertResult.insertId);
 
     // 2. Change archive entry association
-    const archiveEntryUpdate = await trx
+    const archiveEntryUpdate = await ctx.transaction
       .updateTable('monograph_publisher_request_archive')
       .set({
         monograph_publisher_request_id: null,
@@ -226,24 +241,23 @@ export async function approveMonographPublisherRequest(monographPublisherRequest
       .where('monograph_publisher_request_id', '=', monographPublisherRequestId)
       .executeTakeFirstOrThrow();
 
-    if (Number(archiveEntryUpdate.numChangedRows) !== 1) {
-      throw new Error('Update unexpectedly changed more than one row');
-    }
+    validateRowsUpdatedExact(archiveEntryUpdate, 1);
 
     // 3. Remove entry from request table
-    const requestDelete = await trx
+    const requestDelete = await ctx.transaction
       .deleteFrom('monograph_publisher_request')
       .where('id', '=', monographPublisherRequestId)
       .executeTakeFirstOrThrow();
 
-    if (Number(requestDelete.numDeletedRows) !== 1) {
-      throw new Error('Update unexpectedly changed more than one row');
-    }
+    validateRowsDeleted(requestDelete, 1);
 
-    return publisherId;
-  });
+    await finalizeTransaction(ctx, true);
 
-  return { monograph_publisher_id: resultId };
+    return { monograph_publisher_id: publisherId };
+  } catch (error) {
+    await finalizeTransaction(ctx, false);
+    throw error;
+  }
 }
 
 export async function deleteMonographPublisherRequest(monographPublisherRequestId: number) {
@@ -255,29 +269,21 @@ export async function deleteMonographPublisherRequest(monographPublisherRequestI
   // Delete within transaction to simulatenously remove archive entry
   await db.transaction().execute(async (trx) => {
     // 1. Remove archive entry
-    const archiveEntryUpdate = await trx
+    const archiveEntryDeleteResult = await trx
       .deleteFrom('monograph_publisher_request_archive')
       .where('monograph_publisher_request_id', '=', monographPublisherRequestId)
       .where('monograph_publisher_id', 'is', null)
       .executeTakeFirstOrThrow();
 
-    if (Number(archiveEntryUpdate.numDeletedRows) !== 1) {
-      throw new Error(
-        'Removal unexpectedly affected more or less than exactly one row in monograph_publisher_request_archive table',
-      );
-    }
+    validateRowsDeleted(archiveEntryDeleteResult, 1);
 
     // 2. Remove entry from request table
-    const requestDelete = await trx
+    const requestDeleteResult = await trx
       .deleteFrom('monograph_publisher_request')
       .where('id', '=', monographPublisherRequestId)
       .executeTakeFirstOrThrow();
 
-    if (Number(requestDelete.numDeletedRows) !== 1) {
-      throw new Error(
-        'Removal unexpectedly affected more or less than exactly one row in monograph_publisher_request table',
-      );
-    }
+    validateRowsDeleted(requestDeleteResult, 1);
 
     return;
   });
