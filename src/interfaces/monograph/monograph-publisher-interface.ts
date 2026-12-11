@@ -16,6 +16,7 @@ import {
   validateGetById,
   validateRowsDeleted,
   validateRowsUpdatedExact,
+  validateRowsUpdatedMax,
 } from '../shared-interface-utils.ts';
 import {
   getMonographPublisherIsbnRanges,
@@ -114,11 +115,7 @@ export async function deleteMonographPublisher(monographPublisherId: number) {
       .where('monograph_publisher_request_id', 'is', null)
       .executeTakeFirstOrThrow();
 
-    if (Number(archiveEntryDelete.numDeletedRows) !== 1) {
-      throw new Error(
-        'Removal unexpectedly affected more or less than exactly one row in monograph_publisher_request_archive table',
-      );
-    }
+    validateRowsDeleted(archiveEntryDelete, 1);
 
     // 2. Remove entry from monograph publisher table
     const publisherDelete = await trx
@@ -126,9 +123,7 @@ export async function deleteMonographPublisher(monographPublisherId: number) {
       .where('id', '=', monographPublisherId)
       .executeTakeFirstOrThrow();
 
-    if (Number(publisherDelete.numDeletedRows) !== 1) {
-      throw new Error('Removal unexpectedly affected more or less than exactly one row in monograph_publisher table');
-    }
+    validateRowsDeleted(publisherDelete, 1);
 
     return;
   });
@@ -205,15 +200,13 @@ export async function updateMonographPublisher(
 
   // Update within transaction to guarantee change of one row only
   await db.transaction().execute(async (trx) => {
-    const { numChangedRows } = await trx
+    const updateResult = await trx
       .updateTable('monograph_publisher')
       .set(dbUpdateValues)
       .where('id', '=', id)
       .executeTakeFirstOrThrow();
 
-    if (Number(numChangedRows) !== 1) {
-      throw new Error('Update unexpectedly changed more than one row');
-    }
+    validateRowsUpdatedExact(updateResult, 1);
   });
 
   // Use consistent return value between processing. This will be one additional read as overhead, but currently it's acceptable.
@@ -243,21 +236,22 @@ export async function searchMonographPublisher(searchParameters: SearchMonograph
 
   const onlyIsbn = identifier_type && identifier_type === MONOGRAPH_IDENTIFIERS.ISBN;
   const onlyIsmn = identifier_type && identifier_type === MONOGRAPH_IDENTIFIERS.ISMN;
+  const trimmedSearchText = search_text?.trim();
 
   // Process search that targets ISBN publisher identifier as separate block
-  if (search_text && useIsbnPublisherIdentifierSearch(search_text) && !onlyIsmn) {
-    const result = await searchMonographPublisherWithRange(search_text, limit, offset, user);
+  if (trimmedSearchText && useIsbnPublisherIdentifierSearch(trimmedSearchText) && !onlyIsmn) {
+    const result = await searchMonographPublisherWithRange(trimmedSearchText, limit, offset, user);
     return result;
   }
 
-  // Process search that targets ISBN publisher identifier as separate block
-  if (search_text && useIsmnPublisherIdentifierSearch(search_text) && !onlyIsbn) {
-    const result = await searchMonographPublisherWithRange(search_text, limit, offset, user);
+  // Process search that targets ISMN publisher identifier as separate block
+  if (trimmedSearchText && useIsmnPublisherIdentifierSearch(trimmedSearchText) && !onlyIsbn) {
+    const result = await searchMonographPublisherWithRange(trimmedSearchText, limit, offset, user);
     return result;
   }
 
-  if (search_text) {
-    const normalizedSearch = `%${search_text.trim()}%`.toLowerCase();
+  if (trimmedSearchText) {
+    const normalizedSearch = `%${trimmedSearchText}%`.toLowerCase();
 
     query = query.where((eb) => {
       if (isAdmin(user)) {
@@ -335,28 +329,47 @@ export async function searchMonographPublisher(searchParameters: SearchMonograph
   const result: MonographPublisherSelect[] = await query.execute();
   const { total_doc } = await countQuery.executeTakeFirstOrThrow();
 
-  if (isAdmin(user)) {
+  // Avoiding n+1 regarding publisher range information by gathering all entries result needs at once
+  const monographPublisherIds = result.map(({ id }) => id);
+
+  // Early return if no results
+  if (monographPublisherIds.length === 0) {
     return {
       total_doc,
-      results: await Promise.all(
-        result.map(async (p) => {
-          const isbnPublisherRanges = await getMonographPublisherIsbnRangesLite(p.id);
-          const ismnPublisherRanges = await getMonographPublisherIsmnRangesLite(p.id);
-          return asMonographPublisherAdminReadSearch(p, isbnPublisherRanges, ismnPublisherRanges);
-        }),
-      ),
+      results: [],
     };
   }
 
+  const resultSetIsbnPublisherRanges = await db
+    .selectFrom('isbn_publisher_range')
+    .select(['id', 'publisher_identifier', 'monograph_publisher_id'])
+    .where('monograph_publisher_id', 'in', monographPublisherIds)
+    .orderBy('id', 'desc')
+    .execute();
+
+  const resultSetIsmnPublisherRanges = await db
+    .selectFrom('ismn_publisher_range')
+    .select(['id', 'publisher_identifier', 'monograph_publisher_id'])
+    .where('monograph_publisher_id', 'in', monographPublisherIds)
+    .orderBy('id', 'desc')
+    .execute();
+
+  // Format result set based on user role
+  const rowFormatFunction = isAdmin(user) ? asMonographPublisherAdminReadSearch : asMonographPublisherGuestRead;
+
   return {
     total_doc,
-    results: await Promise.all(
-      result.map(async (p) => {
-        const isbnPublisherRanges = await getMonographPublisherIsbnRangesLite(p.id);
-        const ismnPublisherRanges = await getMonographPublisherIsmnRangesLite(p.id);
-        return asMonographPublisherGuestRead(p, isbnPublisherRanges, ismnPublisherRanges);
-      }),
-    ),
+    results: result.map((publisher) => {
+      const isbnPublisherRanges = resultSetIsbnPublisherRanges
+        .filter((pr) => pr.monograph_publisher_id === publisher.id)
+        .map(({ id, publisher_identifier }) => ({ id, publisher_identifier }));
+
+      const ismnPublisherRanges = resultSetIsmnPublisherRanges
+        .filter((pr) => pr.monograph_publisher_id === publisher.id)
+        .map(({ id, publisher_identifier }) => ({ id, publisher_identifier }));
+
+      return rowFormatFunction(publisher, isbnPublisherRanges, ismnPublisherRanges);
+    }),
   };
 }
 
@@ -466,6 +479,15 @@ export async function cancelApproveMonographPublisherRequest(monographPublisherI
     false,
   );
 
+  const [archiveInfo] = await db
+    .selectFrom('monograph_publisher_request_archive')
+    .select(['monograph_publisher_id', 'created_by', 'created'])
+    .where('monograph_publisher_id', '=', monographPublisher.id)
+    .execute();
+
+  const originalCreator = archiveInfo?.created_by;
+  const originalCreated = archiveInfo?.created;
+
   const monographPublisherRequestInsert: MonographPublisherRequestInsert = {
     official_name: monographPublisher.official_name,
     other_names: JSON.stringify(monographPublisher.other_names),
@@ -486,8 +508,8 @@ export async function cancelApproveMonographPublisherRequest(monographPublisherI
     distributors: monographPublisher.distributors,
     classifications: JSON.stringify(monographPublisher.classifications),
     classification_other: monographPublisher.classification_other,
-    created: getCurrentTime(), // Preserve generation timestamp
-    created_by: user.id,
+    created: originalCreated || getCurrentTime(), // Attempt on preserving generation timestamp
+    created_by: originalCreator || user.id, // Attempt on preserving user
     modified: getCurrentTime(),
     modified_by: user.id,
   };
@@ -511,7 +533,8 @@ export async function cancelApproveMonographPublisherRequest(monographPublisherI
       .where('monograph_publisher_id', '=', monographPublisherId)
       .executeTakeFirstOrThrow();
 
-    validateRowsUpdatedExact(archiveEntryUpdate, 1);
+    // Note: it's possible for entry to not have archive entry
+    validateRowsUpdatedMax(archiveEntryUpdate, 1);
 
     // 3. Remove entry from monograph publisher table
     const monographPublisherDeleteResult = await trx
