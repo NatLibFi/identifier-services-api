@@ -15,7 +15,7 @@ export function testRangeOverlap(range1: RangeOverlapTestInput, range2: RangeOve
  *       |-----|
  *    |-----|
  */
-export function testOverlap1(range1: RangeOverlapTestInput, range2: RangeOverlapTestInput) {
+function testOverlap1(range1: RangeOverlapTestInput, range2: RangeOverlapTestInput) {
   return range1.rangeBegin >= range2.rangeBegin && range1.rangeBegin <= range2.rangeEnd;
 }
 
@@ -24,6 +24,6 @@ export function testOverlap1(range1: RangeOverlapTestInput, range2: RangeOverlap
  *       |-----|
  *           |-----|
  */
-export function testOverlap2(range1: RangeOverlapTestInput, range2: RangeOverlapTestInput) {
+function testOverlap2(range1: RangeOverlapTestInput, range2: RangeOverlapTestInput) {
   return range1.rangeBegin <= range2.rangeBegin && range1.rangeEnd >= range2.rangeBegin;
 }

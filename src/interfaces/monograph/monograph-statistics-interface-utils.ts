@@ -74,8 +74,9 @@ export async function getMonthlyMonographStatistics(
   const startMonth = begin.getMonth() + 1;
   const startYear = begin.getFullYear();
 
-  const endMonth = endExclusive.getMonth() + 1;
-  const endYear = endExclusive.getFullYear();
+  const end = new Date(endExclusive.getTime() - 1);
+  const endMonth = end.getMonth() + 1;
+  const endYear = end.getFullYear();
 
   const years = [...Array(endYear - startYear + 1).keys()].map((v) => v + startYear);
 
@@ -181,7 +182,7 @@ export async function getMonthlyMonographStatistics(
   );
   rows.push(formatResultSet('Myönnetyt ISMN-tunnukset (omakustanteet)', authorPublisherAssignedIsmn, headers));
 
-  // Assigned ISBN identifier (small publishers)
+  // Assigned ISMN identifier (small publishers)
   const cat7AssignedIsmn: MonthlyStatistics[] = await getAssignedIsmnIdentifierCount(begin, endExclusive, null, true);
   rows.push(formatResultSet('Myönnetyt ISMN-tunnukset (7-merkkiset)', cat7AssignedIsmn, headers));
 

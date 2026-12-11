@@ -66,8 +66,9 @@ export function getMonthlyStatColumns(begin: Date, endExclusive: Date) {
   const startMonth = begin.getUTCMonth() + 1;
   const startYear = begin.getUTCFullYear();
 
-  const endMonth = endExclusive.getUTCMonth() + 1;
-  const endYear = endExclusive.getUTCFullYear();
+  const end = new Date(endExclusive.getTime() - 1);
+  const endMonth = end.getMonth() + 1;
+  const endYear = end.getFullYear();
 
   const results: string[] = [];
 
