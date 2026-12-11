@@ -1,8 +1,12 @@
+import type { Transaction } from 'kysely';
+
 import HttpStatus from 'http-status';
 
 import { ApiError } from '../../utils/api-error.ts';
 import {
+  finalizeTransaction,
   getCurrentTime,
+  getTransaction,
   validateGetById,
   validateRowsDeleted,
   validateRowsInserted,
@@ -16,6 +20,7 @@ import {
 import { getKysely } from '../../db/database.ts';
 import { asIssnRangeAdminRead, type IssnRangeAdminRead } from '../../dtl/serial/issn-range-dtl.ts';
 
+import type { Database } from '../../db/types.ts';
 import type { IssnRangeSelect } from '../../db/types/serial/types-issn-range.ts';
 import type { RequestUser } from '../../generic-types.ts';
 import type { CreateIssnRangeHttp, UpdateIssnRangeHttp } from '../../validations/serial/issn-range-validation.ts';
@@ -70,26 +75,41 @@ export async function createIssnRange(issnRangeCreateDoc: CreateIssnRangeHttp, u
   return { id: issnRangeId };
 }
 
-export async function readIssnRange(id: number): Promise<IssnRangeAdminRead> {
-  const db = getKysely();
-  const dbResult = await db.selectFrom('issn_range').selectAll().where('id', '=', id).execute();
-  const issnRangeResult = validateGetById<IssnRangeSelect>(dbResult);
+export async function readIssnRange(id: number, trx?: Transaction<Database>): Promise<IssnRangeAdminRead> {
+  const ctx = await getTransaction(trx);
 
-  // Enrich with number of available identifiers
-  const { count: usedIdentifiersCount } = await db
-    .selectFrom('issn_identifier')
-    .select(db.fn.countAll<number>().as('count'))
-    .where('serial_publication_id', 'is not', null)
-    .where('issn_range_id', '=', id)
-    .executeTakeFirstOrThrow();
+  try {
+    const dbResult = await ctx.transaction
+      .selectFrom('issn_range')
+      .selectAll()
+      .forUpdate()
+      .where('id', '=', id)
+      .execute();
 
-  const { count: totalIdentifiersCount } = await db
-    .selectFrom('issn_identifier')
-    .select(db.fn.countAll<number>().as('count'))
-    .where('issn_range_id', '=', id)
-    .executeTakeFirstOrThrow();
+    const issnRangeResult = validateGetById<IssnRangeSelect>(dbResult);
 
-  return asIssnRangeAdminRead(issnRangeResult, usedIdentifiersCount, totalIdentifiersCount);
+    // Enrich with number of available identifiers
+    const { count: usedIdentifiersCount } = await ctx.transaction
+      .selectFrom('issn_identifier')
+      .select(ctx.transaction.fn.countAll<number>().as('count'))
+      .where('serial_publication_id', 'is not', null)
+      .where('issn_range_id', '=', id)
+      .executeTakeFirstOrThrow();
+
+    const { count: totalIdentifiersCount } = await ctx.transaction
+      .selectFrom('issn_identifier')
+      .select(ctx.transaction.fn.countAll<number>().as('count'))
+      .where('issn_range_id', '=', id)
+      .executeTakeFirstOrThrow();
+
+    const result = asIssnRangeAdminRead(issnRangeResult, usedIdentifiersCount, totalIdentifiersCount);
+    await finalizeTransaction(ctx, true);
+
+    return result;
+  } catch (error) {
+    await finalizeTransaction(ctx, false);
+    throw error;
+  }
 }
 
 export async function updateIssnRange(id: number, issnRangeUpdateDoc: UpdateIssnRangeHttp, user: RequestUser) {

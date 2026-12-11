@@ -73,8 +73,11 @@ export async function getSerialPublicationIssnIdentifier(
 
 // By default uses the current active range - if system works correctly only one range should be active
 // Note: this interface does not process serial publication or serial publication request states
-// Note: cursorOffset is used when multiple identifiers are assigned during the transaction. This allows offset to move forward so that two sequential publication assignations are not assigned same identifier.
-export async function assignIssnIdentifier(publicationId: number, user: RequestUser, trx?: Transaction<Database>) {
+export async function assignIssnIdentifier(
+  publicationId: number,
+  user: RequestUser,
+  trx?: Transaction<Database>,
+): Promise<void> {
   // Use transaction if provided, otherwise fallback to controlled transaction
   const controlledTransaction = trx ? null : await getKysely().startTransaction().execute();
   const transaction = trx ? trx : controlledTransaction;

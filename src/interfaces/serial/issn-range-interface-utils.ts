@@ -4,7 +4,13 @@ import HttpStatus from 'http-status';
 
 import { ApiError } from '../../utils/api-error.ts';
 import { testRangeOverlap } from '../monograph/monograph-range-utils.ts';
-import { getCurrentTime, validateRowsInserted, validateRowsUpdatedExact } from '../shared-interface-utils.ts';
+import {
+  finalizeTransaction,
+  getCurrentTime,
+  getTransaction,
+  validateRowsInserted,
+  validateRowsUpdatedExact,
+} from '../shared-interface-utils.ts';
 import { calculateCheckDigitIssn } from './issn-identifier-utils.ts';
 
 import { getKysely } from '../../db/database.ts';
@@ -57,14 +63,15 @@ export async function createIssnRangeIdentifiers(
     const paddedItemNumber = `${i}`.padStart(3, '0');
     const checkDigit = calculateCheckDigitIssn(`${issnRangeCreateDoc.block}${paddedItemNumber}`);
     const issnIdentifier = `${issnRangeCreateDoc.block}-${paddedItemNumber}${checkDigit}`;
+    const currentTime = getCurrentTime();
 
     issnIdentifiers.push({
       issn_range_id: issnRangeId,
       serial_publication_id: null,
       identifier: issnIdentifier,
-      created: getCurrentTime(),
+      created: currentTime,
       created_by: user.id,
-      modified: getCurrentTime(),
+      modified: currentTime,
       modified_by: user.id,
     });
   }
@@ -75,41 +82,41 @@ export async function createIssnRangeIdentifiers(
 }
 
 export async function processIssnRangeActiveEdit(id: number, active: boolean, user: RequestUser) {
-  const currentRange = await readIssnRange(id);
+  const ctx = await getTransaction();
 
-  const noStateChange =
-    (active === true && currentRange.active === true) || (active === false && currentRange.active === false);
+  try {
+    const currentRange = await readIssnRange(id, ctx.transaction);
 
-  if (noStateChange) {
-    throw new ApiError(
-      HttpStatus.CONFLICT,
-      'Conflict',
-      `ISSN range id ${currentRange.id} has already active=${active}`,
-    );
-  }
+    const noStateChange =
+      (active === true && currentRange.active === true) || (active === false && currentRange.active === false);
 
-  if (active && currentRange.free === 0) {
-    throw new ApiError(
-      HttpStatus.CONFLICT,
-      'Conflict',
-      `Cannot activate ISSN range id ${currentRange.id} as it does not have any more available ISSN identifiers.`,
-    );
-  }
+    if (noStateChange) {
+      throw new ApiError(
+        HttpStatus.CONFLICT,
+        'Conflict',
+        `ISSN range id ${currentRange.id} has already active=${active}`,
+      );
+    }
 
-  // Only one ISSN range may be active at any given time
-  const db = getKysely();
+    if (active && currentRange.free === 0) {
+      throw new ApiError(
+        HttpStatus.CONFLICT,
+        'Conflict',
+        `Cannot activate ISSN range id ${currentRange.id} as it does not have any more available ISSN identifiers.`,
+      );
+    }
 
-  await db.transaction().execute(async (trx) => {
+    // Only one ISSN range may be active at any given time
     // Deactivate all other ISSN ranges if range will be activated
     if (active) {
-      await trx
+      await ctx.transaction
         .updateTable('issn_range')
         .set({ active: false, modified_by: user.id, modified: getCurrentTime() })
         .where('active', '=', true)
         .execute();
     }
 
-    const rangeUpdateResult = await trx
+    const rangeUpdateResult = await ctx.transaction
       .updateTable('issn_range')
       .set({
         active,
@@ -120,7 +127,12 @@ export async function processIssnRangeActiveEdit(id: number, active: boolean, us
       .executeTakeFirstOrThrow();
 
     validateRowsUpdatedExact(rangeUpdateResult, 1);
-  });
 
-  return;
+    await finalizeTransaction(ctx, true);
+
+    return;
+  } catch (error) {
+    await finalizeTransaction(ctx, false);
+    throw error;
+  }
 }
