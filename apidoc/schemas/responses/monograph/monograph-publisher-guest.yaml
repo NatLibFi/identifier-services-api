@@ -1,54 +1,53 @@
-allOf:
-  - type: object
-    properties:
-      id:
-        type: integer
-        example: 1
-      official_name:
-        type: string
-      other_names:
-        type: array
-        items:
+type: object
+properties:
+  id:
+    type: integer
+    example: 1
+  official_name:
+    type: string
+  other_names:
+    type: array
+    items:
+      type: string
+  previous_names:
+    type: array
+    items:
+      type: string
+  address:
+    type:
+      - string
+      - 'null'
+  zip:
+    type:
+      - string
+      - 'null'
+  city:
+    type:
+      - string
+      - 'null'
+  phone:
+    type:
+      - string
+      - 'null'
+  has_quitted:
+    type: boolean
+  www:
+    type:
+      - string
+      - 'null'
+  isbn_publisher_identifiers:
+    type: array
+    items:
+      type: object
+      properties:
+        publisher_identifier:
           type: string
-      previous_names:
-        type: array
-        items:
+          example: '978-951-0'
+  ismn_publisher_identifiers:
+    type: array
+    items:
+      type: object
+      properties:
+        publisher_identifier:
           type: string
-      address:
-        type:
-          - string
-          - 'null'
-      zip:
-        type:
-          - string
-          - 'null'
-      city:
-        type:
-          - string
-          - 'null'
-      phone:
-        type:
-          - string
-          - 'null'
-      has_quitted:
-        type: boolean
-      www:
-        type:
-          - string
-          - 'null'
-      isbn_publisher_identifiers:
-        type: array
-        items:
-          type: object
-          properties:
-            publisher_identifier:
-              type: string
-              example: '978-951-0'
-      ismn_publisher_identifiers:
-        type: array
-        items:
-          type: object
-          properties:
-            publisher_identifier:
-              type: string
-              example: '979-0-100'
+          example: '979-0-100'

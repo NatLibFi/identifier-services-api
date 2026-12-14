@@ -65,8 +65,7 @@ properties:
     type: array
     maxItems: 4
     items:
-      oneOf:
-        - $ref: '../../../enums/monograph/author-roles.yaml'
+      $ref: '../../../enums/monograph/author-roles.yaml'
   firstName2:
     type: string
     maximum: 50
@@ -77,8 +76,7 @@ properties:
     type: array
     maxItems: 4
     items:
-      oneOf:
-        - $ref: '../../../enums/monograph/author-roles.yaml'
+      $ref: '../../../enums/monograph/author-roles.yaml'
   firstName3:
     type: string
     maximum: 50
@@ -89,8 +87,7 @@ properties:
     type: array
     maxItems: 4
     items:
-      oneOf:
-        - $ref: '../../../enums/monograph/author-roles.yaml'
+      $ref: '../../../enums/monograph/author-roles.yaml'
   firstName4:
     type: string
     maximum: 50
@@ -101,8 +98,7 @@ properties:
     type: array
     maxItems: 4
     items:
-      oneOf:
-        - $ref: '../../../enums/monograph/author-roles.yaml'
+      $ref: '../../../enums/monograph/author-roles.yaml'
   title:
     type: string
     maximum: 200

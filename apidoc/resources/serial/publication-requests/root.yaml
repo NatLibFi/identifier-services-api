@@ -10,6 +10,8 @@ post:
     content:
       application/json:
         schema:
+          discriminator:
+            propertyName: version
           oneOf:
             - $ref: '../../../schemas/requests/serial/publication-request/serial-publication-request-create-body-v1.yaml'
             - $ref: '../../../schemas/requests/serial/publication-request/serial-publication-request-create-body-v2.yaml'

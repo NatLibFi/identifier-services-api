@@ -1,5 +1,9 @@
 type: object
 properties:
+  version:
+    type: number
+    minimum: 2
+    maximum: 2
   form:
     type: object
     properties:
@@ -48,5 +52,6 @@ properties:
   turnstile_token:
     type: string
 required:
+  - version
   - form
   - publications

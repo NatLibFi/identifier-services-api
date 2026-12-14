@@ -1502,11 +1502,7 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "oneOf": [
-                      {
-                        "$ref": "#/components/schemas/monograph-publisher-autocomplete"
-                      }
-                    ]
+                    "$ref": "#/components/schemas/monograph-publisher-autocomplete"
                   }
                 }
               }
@@ -3857,11 +3853,7 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "oneOf": [
-                      {
-                        "$ref": "#/components/schemas/serial-publisher-autocomplete"
-                      }
-                    ]
+                    "$ref": "#/components/schemas/serial-publisher-autocomplete"
                   }
                 }
               }
@@ -4294,6 +4286,9 @@
           "content": {
             "application/json": {
               "schema": {
+                "discriminator": {
+                  "propertyName": "version"
+                },
                 "oneOf": [
                   {
                     "$ref": "#/components/schemas/serial-publication-request-create-body-v1"
@@ -6004,89 +5999,85 @@
         ]
       },
       "monograph-publisher-guest": {
-        "allOf": [
-          {
-            "type": "object",
-            "properties": {
-              "id": {
-                "type": "integer",
-                "example": 1
-              },
-              "official_name": {
-                "type": "string"
-              },
-              "other_names": {
-                "type": "array",
-                "items": {
-                  "type": "string"
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "example": 1
+          },
+          "official_name": {
+            "type": "string"
+          },
+          "other_names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "previous_names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "zip": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "city": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "has_quitted": {
+            "type": "boolean"
+          },
+          "www": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "isbn_publisher_identifiers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "publisher_identifier": {
+                  "type": "string",
+                  "example": "978-951-0"
                 }
-              },
-              "previous_names": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
-              "address": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "zip": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "city": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "phone": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "has_quitted": {
-                "type": "boolean"
-              },
-              "www": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "isbn_publisher_identifiers": {
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "properties": {
-                    "publisher_identifier": {
-                      "type": "string",
-                      "example": "978-951-0"
-                    }
-                  }
-                }
-              },
-              "ismn_publisher_identifiers": {
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "properties": {
-                    "publisher_identifier": {
-                      "type": "string",
-                      "example": "979-0-100"
-                    }
-                  }
+              }
+            }
+          },
+          "ismn_publisher_identifiers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "publisher_identifier": {
+                  "type": "string",
+                  "example": "979-0-100"
                 }
               }
             }
           }
-        ]
+        }
       },
       "contact-person": {
         "type": "object",
@@ -6453,32 +6444,28 @@
         ]
       },
       "monograph-publisher-autocomplete": {
-        "allOf": [
-          {
-            "type": "object",
-            "properties": {
-              "id": {
-                "type": "integer",
-                "example": 1
-              },
-              "official_name": {
-                "type": "string"
-              },
-              "other_names": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
-              "previous_names": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              }
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "example": 1
+          },
+          "official_name": {
+            "type": "string"
+          },
+          "other_names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "previous_names": {
+            "type": "array",
+            "items": {
+              "type": "string"
             }
           }
-        ]
+        }
       },
       "monograph-publisher-request-create-v1": {
         "type": "object",
@@ -7623,11 +7610,7 @@
             "type": "array",
             "maxItems": 4,
             "items": {
-              "oneOf": [
-                {
-                  "$ref": "#/components/schemas/author-roles"
-                }
-              ]
+              "$ref": "#/components/schemas/author-roles"
             }
           },
           "firstName2": {
@@ -7642,11 +7625,7 @@
             "type": "array",
             "maxItems": 4,
             "items": {
-              "oneOf": [
-                {
-                  "$ref": "#/components/schemas/author-roles"
-                }
-              ]
+              "$ref": "#/components/schemas/author-roles"
             }
           },
           "firstName3": {
@@ -7661,11 +7640,7 @@
             "type": "array",
             "maxItems": 4,
             "items": {
-              "oneOf": [
-                {
-                  "$ref": "#/components/schemas/author-roles"
-                }
-              ]
+              "$ref": "#/components/schemas/author-roles"
             }
           },
           "firstName4": {
@@ -7680,11 +7655,7 @@
             "type": "array",
             "maxItems": 4,
             "items": {
-              "oneOf": [
-                {
-                  "$ref": "#/components/schemas/author-roles"
-                }
-              ]
+              "$ref": "#/components/schemas/author-roles"
             }
           },
           "title": {
@@ -9512,6 +9483,11 @@
       "serial-publication-request-create-body-v1": {
         "type": "object",
         "properties": {
+          "version": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 1
+          },
           "form": {
             "type": "object",
             "properties": {
@@ -9739,6 +9715,7 @@
           }
         },
         "required": [
+          "version",
           "form",
           "publications"
         ]
@@ -9897,6 +9874,11 @@
       "serial-publication-request-create-body-v2": {
         "type": "object",
         "properties": {
+          "version": {
+            "type": "number",
+            "minimum": 2,
+            "maximum": 2
+          },
           "form": {
             "type": "object",
             "properties": {
@@ -9964,6 +9946,7 @@
           }
         },
         "required": [
+          "version",
           "form",
           "publications"
         ]

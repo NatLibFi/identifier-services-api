@@ -1,5 +1,9 @@
 type: object
 properties:
+  version:
+    type: number
+    minimum: 1
+    maximum: 1
   form:
     type: object
     properties:
@@ -160,5 +164,6 @@ properties:
   turnstileToken:
     type: string
 required:
+  - version
   - form
   - publications
