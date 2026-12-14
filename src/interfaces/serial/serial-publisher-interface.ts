@@ -4,7 +4,9 @@ import HttpStatus from 'http-status';
 
 import { ApiError } from '../../utils/api-error.ts';
 import {
+  finalizeTransaction,
   getCurrentTime,
+  getTransaction,
   removeUndefinedProperties,
   validateGetById,
   validateRowsDeleted,
@@ -41,25 +43,17 @@ export async function createSerialPublisher(
   user: RequestUser,
   trx?: Transaction<Database>,
 ) {
-  // Use transaction if provided, otherwise fallback to controlled transaction
-  const controlledTransaction = trx ? null : await getKysely().startTransaction().execute();
-  const transaction = trx ? trx : controlledTransaction;
-
-  // Sanity check for typing
-  if (!transaction) {
-    throw new Error(
-      'For some reason, transaction was not defined. This should not ever happen and code branch exists purely for satisfying typing requirements.',
-    );
-  }
+  const ctx = await getTransaction(trx);
 
   try {
     // Block creating publisher with duplicate official name
     // TODO: boolean-based control for forms
     const normalizedName = serialPublisherCreateDoc.official_name.toLowerCase().trim();
-    const { num_matching } = await transaction
+    const { num_matching } = await ctx.transaction
       .selectFrom('serial_publisher')
-      .select(transaction.fn.countAll<number>().as('num_matching'))
+      .select(ctx.transaction.fn.countAll<number>().as('num_matching'))
       .where((eb) => eb(eb.fn('lower', ['official_name']), '=', normalizedName))
+      .forUpdate()
       .executeTakeFirstOrThrow();
 
     if (num_matching > 0) {
@@ -73,6 +67,8 @@ export async function createSerialPublisher(
     const { official_name, contact_persons, lang_code, email_common, phone, address, zip, city, additional_info } =
       serialPublisherCreateDoc;
 
+    const currentTime = getCurrentTime();
+
     const dbEntry: SerialPublisherInsert = {
       official_name,
       contact_persons: JSON.stringify(contact_persons),
@@ -83,77 +79,90 @@ export async function createSerialPublisher(
       zip,
       city,
       additional_info,
-      created: getCurrentTime(),
+      created: currentTime,
       created_by: user.id,
-      modified: getCurrentTime(),
+      modified: currentTime,
       modified_by: user.id,
     };
 
-    const insertResult = await transaction.insertInto('serial_publisher').values(dbEntry).executeTakeFirstOrThrow();
+    const insertResult = await ctx.transaction.insertInto('serial_publisher').values(dbEntry).executeTakeFirstOrThrow();
     validateRowsInserted(insertResult, 1);
 
-    if (controlledTransaction) {
-      await controlledTransaction.commit().execute();
-    }
+    const result = { id: Number(insertResult.insertId) };
 
-    return { id: Number(insertResult.insertId) };
+    await finalizeTransaction(ctx, true);
+
+    return result;
   } catch (error) {
-    // In case transaction was not provided, controlled transaction needs to be rollbacked manually
-    if (controlledTransaction) {
-      await controlledTransaction.rollback().execute();
-    }
-
+    await finalizeTransaction(ctx, false);
     throw error;
   }
 }
 
-export async function readSerialPublisher(id: number): Promise<SerialPublisherSelect> {
-  const db = getKysely();
-  const dbResult = await db.selectFrom('serial_publisher').selectAll().where('id', '=', id).execute();
-  const serialPublisherResult = validateGetById(dbResult);
+export async function readSerialPublisher(id: number, trx?: Transaction<Database>): Promise<SerialPublisherSelect> {
+  const ctx = await getTransaction(trx);
 
-  return asSerialPublisherAdminRead(serialPublisherResult);
+  try {
+    const dbResult = await ctx.transaction.selectFrom('serial_publisher').selectAll().where('id', '=', id).execute();
+    const serialPublisherResult = validateGetById(dbResult);
+
+    const result = asSerialPublisherAdminRead(serialPublisherResult);
+
+    await finalizeTransaction(ctx, true);
+    return result;
+  } catch (error) {
+    await finalizeTransaction(ctx, false);
+    throw error;
+  }
 }
 
 export async function deleteSerialPublisher(id: number): Promise<void> {
-  await readSerialPublisher(id);
+  const ctx = await getTransaction();
 
-  // constraints
-  const numAssociatedRequests = await getSerialPublisherPublicationRequestCount(id);
-  if (numAssociatedRequests > 0) {
-    throw new ApiError(
-      HttpStatus.CONFLICT,
-      'Conflict',
-      `Cannot remove serial publisher id ${id} because it is associated with ${numAssociatedRequests} serial publication requests.`,
-    );
-  }
+  try {
+    await readSerialPublisher(id, ctx.transaction);
 
-  const numAssociatedMessages = await getSerialPublisherMessageCount(id);
-  if (numAssociatedMessages > 0) {
-    throw new ApiError(
-      HttpStatus.CONFLICT,
-      'Conflict',
-      `Cannot remove serial publisher id ${id} because it is associated with ${numAssociatedMessages} messages.`,
-    );
-  }
+    // constraints
+    const numAssociatedRequests = await getSerialPublisherPublicationRequestCount(id, ctx.transaction);
+    if (numAssociatedRequests > 0) {
+      throw new ApiError(
+        HttpStatus.CONFLICT,
+        'Conflict',
+        `Cannot remove serial publisher id ${id} because it is associated with ${numAssociatedRequests} serial publication requests.`,
+      );
+    }
 
-  const numAssociatedPublications = await getSerialPublisherPublicationCount(id);
-  if (numAssociatedPublications > 0) {
-    throw new ApiError(
-      HttpStatus.CONFLICT,
-      'Conflict',
-      `Cannot remove serial publisher id ${id} because it is associated with ${numAssociatedPublications} serial publications.`,
-    );
-  }
+    const numAssociatedMessages = await getSerialPublisherMessageCount(id, ctx.transaction);
+    if (numAssociatedMessages > 0) {
+      throw new ApiError(
+        HttpStatus.CONFLICT,
+        'Conflict',
+        `Cannot remove serial publisher id ${id} because it is associated with ${numAssociatedMessages} messages.`,
+      );
+    }
 
-  const db = getKysely();
+    const numAssociatedPublications = await getSerialPublisherPublicationCount(id, ctx.transaction);
+    if (numAssociatedPublications > 0) {
+      throw new ApiError(
+        HttpStatus.CONFLICT,
+        'Conflict',
+        `Cannot remove serial publisher id ${id} because it is associated with ${numAssociatedPublications} serial publications.`,
+      );
+    }
 
-  await db.transaction().execute(async (trx) => {
-    const deleteResult = await trx.deleteFrom('serial_publisher').where('id', '=', id).executeTakeFirstOrThrow();
+    const deleteResult = await ctx.transaction
+      .deleteFrom('serial_publisher')
+      .where('id', '=', id)
+      .executeTakeFirstOrThrow();
+
     validateRowsDeleted(deleteResult, 1);
-  });
 
-  return;
+    await finalizeTransaction(ctx, true);
+    return;
+  } catch (error) {
+    await finalizeTransaction(ctx, false);
+    throw error;
+  }
 }
 
 export async function updateSerialPublisher(
@@ -215,7 +224,7 @@ export async function searchSerialPublisher(searchParameters: SearchSerialPublis
     );
   }
 
-  const countQuery = query.clearSelect().select((eb) => eb.fn.countAll().as('total_doc'));
+  const countQuery = query.clearSelect().select((eb) => eb.fn.countAll<number>().as('total_doc'));
   const { total_doc } = await countQuery.executeTakeFirstOrThrow();
 
   query = query.selectAll('serial_publisher').orderBy('id', 'desc').limit(limit).offset(offset);

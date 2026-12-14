@@ -1,34 +1,68 @@
-import { getKysely } from '../../db/database.ts';
+import type { Transaction } from 'kysely';
 
-export async function getSerialPublisherMessageCount(serialPublisherId: number): Promise<number> {
-  const db = getKysely();
-  const { message_count } = await db
-    .selectFrom('serial_message')
-    .select(db.fn.countAll<number>().as('message_count'))
-    .where('serial_publisher_id', '=', serialPublisherId)
-    .executeTakeFirstOrThrow();
+import { finalizeTransaction, getTransaction } from '../shared-interface-utils.ts';
 
-  return message_count;
+import type { Database } from '../../db/types.ts';
+
+export async function getSerialPublisherMessageCount(
+  serialPublisherId: number,
+  trx?: Transaction<Database>,
+): Promise<number> {
+  const ctx = await getTransaction(trx);
+
+  try {
+    const { message_count } = await ctx.transaction
+      .selectFrom('serial_message')
+      .select(ctx.transaction.fn.countAll<number>().as('message_count'))
+      .where('serial_publisher_id', '=', serialPublisherId)
+      .executeTakeFirstOrThrow();
+
+    await finalizeTransaction(ctx, true);
+    return message_count;
+  } catch (error) {
+    await finalizeTransaction(ctx, false);
+    throw error;
+  }
 }
 
-export async function getSerialPublisherPublicationCount(serialPublisherId: number): Promise<number> {
-  const db = getKysely();
-  const { publication_count } = await db
-    .selectFrom('serial_publication')
-    .select(db.fn.countAll<number>().as('publication_count'))
-    .where('serial_publisher_id', '=', serialPublisherId)
-    .executeTakeFirstOrThrow();
+export async function getSerialPublisherPublicationCount(
+  serialPublisherId: number,
+  trx?: Transaction<Database>,
+): Promise<number> {
+  const ctx = await getTransaction(trx);
 
-  return publication_count;
+  try {
+    const { publication_count } = await ctx.transaction
+      .selectFrom('serial_publication')
+      .select(ctx.transaction.fn.countAll<number>().as('publication_count'))
+      .where('serial_publisher_id', '=', serialPublisherId)
+      .executeTakeFirstOrThrow();
+
+    await finalizeTransaction(ctx, true);
+    return publication_count;
+  } catch (error) {
+    await finalizeTransaction(ctx, false);
+    throw error;
+  }
 }
 
-export async function getSerialPublisherPublicationRequestCount(serialPublisherId: number): Promise<number> {
-  const db = getKysely();
-  const { publication_request_count } = await db
-    .selectFrom('serial_publication_request')
-    .select(db.fn.countAll<number>().as('publication_request_count'))
-    .where('serial_publisher_id', '=', serialPublisherId)
-    .executeTakeFirstOrThrow();
+export async function getSerialPublisherPublicationRequestCount(
+  serialPublisherId: number,
+  trx?: Transaction<Database>,
+): Promise<number> {
+  const ctx = await getTransaction(trx);
 
-  return publication_request_count;
+  try {
+    const { publication_request_count } = await ctx.transaction
+      .selectFrom('serial_publication_request')
+      .select(ctx.transaction.fn.countAll<number>().as('publication_request_count'))
+      .where('serial_publisher_id', '=', serialPublisherId)
+      .executeTakeFirstOrThrow();
+
+    await finalizeTransaction(ctx, true);
+    return publication_request_count;
+  } catch (error) {
+    await finalizeTransaction(ctx, false);
+    throw error;
+  }
 }
