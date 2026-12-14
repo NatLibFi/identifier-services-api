@@ -6,7 +6,9 @@ import { SERIAL_PUBLICATION_REQUEST_STATUS, SERIAL_PUBLICATION_STATUS } from '..
 
 import { ApiError } from '../../utils/api-error.ts';
 import {
+  finalizeTransaction,
   getCurrentTime,
+  getTransaction,
   removeUndefinedProperties,
   validateGetById,
   validateRowsDeleted,
@@ -22,6 +24,7 @@ import {
   getSerialPublicationRequestMessages,
   changeSerialPublicationRequestPublisher,
   changeSerialPublicationRequestStatus,
+  getSerialPublicationRequestStats,
 } from './serial-publication-request-interface-utils.ts';
 
 import { getKysely } from '../../db/database.ts';
@@ -79,34 +82,32 @@ export async function createSerialPublicationRequest(
     validateRowsInserted(requestArchiveResult, 1);
 
     // 3. For each publication create publication entry and publication archive entry
-    await Promise.all(
-      publications.map(async (p) => {
-        const publicationInsertInfo: SerialPublicationInsert = {
-          serial_publication_request_id: requestId,
-          ...p,
-        };
-        const publicationResult = await trx
-          .insertInto('serial_publication')
-          .values(publicationInsertInfo)
-          .executeTakeFirstOrThrow();
+    for (const p of publications) {
+      const publicationInsertInfo: SerialPublicationInsert = {
+        serial_publication_request_id: requestId,
+        ...p,
+      };
+      const publicationResult = await trx
+        .insertInto('serial_publication')
+        .values(publicationInsertInfo)
+        .executeTakeFirstOrThrow();
 
-        validateRowsInserted(publicationResult, 1);
+      validateRowsInserted(publicationResult, 1);
 
-        const publicationResultId = Number(publicationResult.insertId);
+      const publicationResultId = Number(publicationResult.insertId);
 
-        // 4. Create publication archive entry
-        const publicationArchiveEntry = getNewSerialPublicationArchiveEntryDbEntry(
-          publicationInsertInfo,
-          publicationResultId,
-        );
+      // 4. Create publication archive entry
+      const publicationArchiveEntry = getNewSerialPublicationArchiveEntryDbEntry(
+        publicationInsertInfo,
+        publicationResultId,
+      );
 
-        const publicationArchiveResult = await trx
-          .insertInto('serial_publication_archive')
-          .values(publicationArchiveEntry)
-          .executeTakeFirstOrThrow();
-        validateRowsInserted(publicationArchiveResult, 1);
-      }),
-    );
+      const publicationArchiveResult = await trx
+        .insertInto('serial_publication_archive')
+        .values(publicationArchiveEntry)
+        .executeTakeFirstOrThrow();
+      validateRowsInserted(publicationArchiveResult, 1);
+    }
 
     return requestId;
   });
@@ -122,26 +123,37 @@ export async function readSerialPublicationRequest(
   lite = false,
   trx?: Transaction<Database>,
 ): Promise<SerialPublicationRequestSelect | SerialPublicationRequestAdminRead> {
-  const db = trx ? trx : getKysely();
-  const dbResult = await db
-    .selectFrom('serial_publication_request')
-    .leftJoin('serial_publisher', 'serial_publisher.id', 'serial_publication_request.serial_publisher_id')
-    .selectAll('serial_publication_request')
-    .select(['serial_publisher.official_name as serial_publisher_name'])
-    .where('serial_publication_request.id', '=', id)
-    .execute();
+  const ctx = await getTransaction(trx);
 
-  const serialPublicationRequestResult = validateGetById(dbResult);
+  try {
+    const dbResult = await ctx.transaction
+      .selectFrom('serial_publication_request')
+      .leftJoin('serial_publisher', 'serial_publisher.id', 'serial_publication_request.serial_publisher_id')
+      .selectAll('serial_publication_request')
+      .select(['serial_publisher.official_name as serial_publisher_name'])
+      .where('serial_publication_request.id', '=', id)
+      .execute();
 
-  // For cases where associations are not required
-  if (lite) {
-    return asSerialPublicationRequestAdminReadLite(serialPublicationRequestResult);
+    const serialPublicationRequestResult = validateGetById(dbResult);
+
+    // For cases where associations are not required
+    if (lite) {
+      const result = asSerialPublicationRequestAdminReadLite(serialPublicationRequestResult);
+      await finalizeTransaction(ctx, true);
+      return result;
+    }
+
+    const publications = await getSerialRequestPublications(id, trx);
+    const archiveEntry = await getSerialPublicationRequestArchiveEntry(id, trx);
+
+    const result = asSerialPublicationRequestAdminRead(serialPublicationRequestResult, archiveEntry, publications);
+    await finalizeTransaction(ctx, true);
+
+    return result;
+  } catch (error) {
+    await finalizeTransaction(ctx, false);
+    throw error;
   }
-
-  const publications = await getSerialRequestPublications(id, trx);
-  const archiveEntry = await getSerialPublicationRequestArchiveEntry(id, trx);
-
-  return asSerialPublicationRequestAdminRead(serialPublicationRequestResult, archiveEntry, publications);
 }
 
 /**
@@ -315,30 +327,18 @@ export async function searchSerialPublicationRequest(searchParameters: SearchSer
   query = query.selectAll('serial_publication_request').orderBy('id', 'desc').limit(limit).offset(offset);
 
   // @ts-expect-error query builder does not understand typing here
-  const result: SerialPublisherSelect[] = await query.execute();
+  const requestSearchResult: SerialPublisherSelect[] = await query.execute();
+
+  // Avoid n+1
+  const requestIds = requestSearchResult.map(({ id }) => id);
+  const requestStats = await getSerialPublicationRequestStats(requestIds);
 
   return {
     total_doc,
-    results: await Promise.all(
-      result.map(async (p) => {
-        const publications = await getSerialRequestPublications(p.id);
-
-        const publicationInfo = publications.reduce(
-          (p, n) => {
-            p.total += 1;
-
-            if (n.issn_identifier) {
-              p.with_issn += 1;
-            }
-
-            return p;
-          },
-          { total: 0, with_issn: 0 },
-        );
-
-        return asSerialPublicationRequestSearchResult(p, publicationInfo.total, publicationInfo.with_issn);
-      }),
-    ),
+    results: requestSearchResult.map((request) => {
+      const publicationInfo = requestStats.get(request.id) ?? { total: 0, with_issn: 0 };
+      return asSerialPublicationRequestSearchResult(request, publicationInfo.total, publicationInfo.with_issn);
+    }),
   };
 }
 

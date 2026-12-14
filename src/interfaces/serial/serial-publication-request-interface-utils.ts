@@ -9,7 +9,12 @@ import {
 } from '../../constants.ts';
 
 import { ApiError } from '../../utils/api-error.ts';
-import { getCurrentTime, validateRowsUpdatedExact } from '../shared-interface-utils.ts';
+import {
+  finalizeTransaction,
+  getCurrentTime,
+  getTransaction,
+  validateRowsUpdatedExact,
+} from '../shared-interface-utils.ts';
 
 import { getKysely } from '../../db/database.ts';
 import { asSerialMessageAdminRead } from '../../dtl/serial/serial-message-dtl.ts';
@@ -74,7 +79,7 @@ export function transformAssociatedSeries(
     const localIssn = issn?.[i] || null;
     const localLastIssue = lastIssue?.[i] || null;
 
-    if (!title && !issn) {
+    if (!localTitle && !localIssn) {
       continue;
     }
 
@@ -243,7 +248,7 @@ export async function getSerialRequestPublications(
     .execute();
 
   return await Promise.all(
-    publicationIds.map(async ({ id: publicationId }) => await readSerialPublication(publicationId)),
+    publicationIds.map(async ({ id: publicationId }) => await readSerialPublication(publicationId, trx)),
   );
 }
 
@@ -410,15 +415,7 @@ export async function changeSerialPublicationRequestStatus(
     }
   }
 
-  const controlledTransaction = trx ? null : await getKysely().startTransaction().execute();
-  const transaction = trx ? trx : controlledTransaction;
-
-  // Sanity check for typing
-  if (!transaction) {
-    throw new Error(
-      'For some reason, transaction was not defined. This should not ever happen and code branch exists purely for satisfying typing requirements.',
-    );
-  }
+  const ctx = await getTransaction(trx);
 
   try {
     // Note: since precondition of having NO_ISSN_GRANTED status has been verified for all associated publications,
@@ -430,7 +427,7 @@ export async function changeSerialPublicationRequestStatus(
         modified_by: user.id,
       };
 
-      const publicationUpdateResult = await transaction
+      const publicationUpdateResult = await ctx.transaction
         .updateTable('serial_publication')
         .set(publicationDbUpdate)
         .where('serial_publication_request_id', '=', r.id)
@@ -442,26 +439,63 @@ export async function changeSerialPublicationRequestStatus(
     }
 
     const requestDbUpdate = { status: newStatus, modified: getCurrentTime(), modified_by: user.id };
-    const requestUpdateResult = await transaction
+
+    const requestUpdateResult = await ctx.transaction
       .updateTable('serial_publication_request')
       .set(requestDbUpdate)
       .where('id', '=', r.id)
       .executeTakeFirstOrThrow();
-    validateRowsUpdatedExact(requestUpdateResult, 1);
 
-    if (controlledTransaction) {
-      await controlledTransaction.commit().execute();
-    }
+    validateRowsUpdatedExact(requestUpdateResult, 1);
 
     // Return using lite read interface similar to other updates
     // If transaction was not controlled by this function, pass it onwards
-    return readSerialPublicationRequest(r.id, true, trx);
-  } catch (error) {
-    // In case transaction was not provided, controlled transaction needs to be rollbacked manually
-    if (controlledTransaction) {
-      await controlledTransaction.rollback().execute();
-    }
+    const result = await readSerialPublicationRequest(r.id, true, ctx.transaction);
 
+    await finalizeTransaction(ctx, true);
+    return result;
+  } catch (error) {
+    await finalizeTransaction(ctx, false);
+    throw error;
+  }
+}
+
+export async function getSerialPublicationRequestStats(
+  requestIds: number[],
+  trx?: Transaction<Database>,
+): Promise<Map<number, { total: number; with_issn: number }>> {
+  const result = new Map<number, { total: number; with_issn: number }>();
+
+  // Edge case: empty set returns always empty map
+  if (requestIds.length === 0) {
+    return result;
+  }
+
+  const ctx = await getTransaction(trx);
+
+  try {
+    const requestStats = await ctx.transaction
+      .selectFrom('serial_publication')
+      .leftJoin('issn_identifier', 'issn_identifier.serial_publication_id', 'serial_publication.id')
+      .select([
+        'serial_publication.serial_publication_request_id',
+        ctx.transaction.fn.count<number>('serial_publication.id').as('total'),
+        ctx.transaction.fn.count<number>('issn_identifier.id').as('with_issn'),
+      ])
+      .where('serial_publication.serial_publication_request_id', 'in', requestIds)
+      .groupBy('serial_publication.serial_publication_request_id')
+      .execute();
+
+    requestStats.forEach((stat) => {
+      const resultRow = { total: stat.total, with_issn: stat.with_issn };
+      result.set(stat.serial_publication_request_id, resultRow);
+    });
+
+    await finalizeTransaction(ctx, true);
+
+    return result;
+  } catch (error) {
+    await finalizeTransaction(ctx, false);
     throw error;
   }
 }
