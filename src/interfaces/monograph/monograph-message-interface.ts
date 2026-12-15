@@ -6,7 +6,7 @@ import { ApiError } from '../../utils/api-error.ts';
 import { isProduction } from '../../utils/generic-utils.ts';
 import { getApplicationLogger } from '../../utils/logging.ts';
 import { sendEmail } from '../email-utils.ts';
-import { getCurrentTime, validateGetById } from '../shared-interface-utils.ts';
+import { getCurrentTime, preprocessSearchText, validateGetById } from '../shared-interface-utils.ts';
 import { constructMonographMessage, sanityCheckMessageRelations } from './monograph-message-template-utils.ts';
 
 import { getKysely } from '../../db/database.ts';
@@ -374,7 +374,7 @@ export default function createMonographMessageInterface(
 
     // Note: validation is expected to enforce usage of only one search method: associated entity id-based search or text-based search
     if (search_text !== undefined) {
-      const normalizedSearch = `%${search_text.trim()}%`.toLowerCase();
+      const normalizedSearch = `%${preprocessSearchText(search_text)}%`.toLowerCase();
 
       // Searches from body and recipient
       query = query.where((eb) => {

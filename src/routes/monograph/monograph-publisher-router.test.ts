@@ -2,14 +2,14 @@ import { runIntegrationTestSuite } from '../../test-utils/generate-integration-t
 
 const routers = ['monograph', 'publishers'];
 
-// runIntegrationTestSuite(routers, 'create');
-// runIntegrationTestSuite(routers, 'read');
-// runIntegrationTestSuite(routers, 'delete');
-// runIntegrationTestSuite(routers, 'update');
-//
-// runIntegrationTestSuite(routers, 'archive');
+runIntegrationTestSuite(routers, 'create');
+runIntegrationTestSuite(routers, 'read');
+runIntegrationTestSuite(routers, 'delete');
+runIntegrationTestSuite(routers, 'update');
+
+runIntegrationTestSuite(routers, 'archive');
 
 runIntegrationTestSuite(routers, 'search');
 runIntegrationTestSuite(routers, 'autocomplete');
 
-// runIntegrationTestSuite(routers, 'cancel-approve');
+runIntegrationTestSuite(routers, 'cancel-approve');
