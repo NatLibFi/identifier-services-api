@@ -6,7 +6,12 @@ import { ApiError } from '../../utils/api-error.ts';
 import { isProduction } from '../../utils/generic-utils.ts';
 import { getApplicationLogger } from '../../utils/logging.ts';
 import { sendEmail } from '../email-utils.ts';
-import { getCurrentTime, validateGetById, validateRowsInserted } from '../shared-interface-utils.ts';
+import {
+  getCurrentTime,
+  preprocessSearchText,
+  validateGetById,
+  validateRowsInserted,
+} from '../shared-interface-utils.ts';
 import { constructSerialMessage } from './serial-message-template-utils.ts';
 import { changeSerialPublicationRequestStatus } from './serial-publication-request-interface-utils.ts';
 
@@ -197,7 +202,7 @@ export default function createSerialMessageInterface(messagingConfiguration: Mes
 
     // Note: validation is expected to enforce usage of only one search method: associated entity id-based search or text-based search
     if (search_text !== undefined) {
-      const normalizedSearch = `%${search_text.trim()}%`.toLowerCase();
+      const normalizedSearch = `%${preprocessSearchText(search_text)}%`.toLowerCase();
 
       // Searches from body and recipient
       query = query.where((eb) => {

@@ -13,6 +13,7 @@ import {
 import { ApiError } from '../../utils/api-error.ts';
 import {
   getCurrentTime,
+  preprocessSearchText,
   removeUndefinedProperties,
   validateGetById,
   validateRowsDeleted,
@@ -332,7 +333,7 @@ export async function searchSerialPublication(searchParameters: SearchSerialPubl
     .leftJoin('issn_identifier', 'issn_identifier.serial_publication_id', 'serial_publication.id');
 
   if (search_text) {
-    const normalizedSearch = `%${search_text.trim()}%`.toLowerCase();
+    const normalizedSearch = `%${preprocessSearchText(search_text)}%`.toLowerCase();
 
     query = query.where((eb) =>
       eb.or([

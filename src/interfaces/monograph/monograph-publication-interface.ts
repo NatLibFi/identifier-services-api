@@ -4,6 +4,7 @@ import {
   finalizeTransaction,
   getCurrentTime,
   getTransaction,
+  preprocessSearchText,
   validateGetById,
   validateRowsUpdatedExact,
 } from '../shared-interface-utils.ts';
@@ -101,7 +102,7 @@ export async function searchMonographPublication(searchParameters: SearchMonogra
   let query = db.selectFrom('monograph_publication').select('monograph_publication.id');
 
   if (search_text) {
-    const normalizedSearch = `%${search_text}%`.toLowerCase();
+    const normalizedSearch = `%${preprocessSearchText(search_text)}%`.toLowerCase();
 
     query = query.where((eb) => {
       return eb.or([eb(eb.fn('lower', ['primary_title']), 'like', normalizedSearch)]);

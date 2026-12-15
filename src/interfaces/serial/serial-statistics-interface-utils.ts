@@ -63,8 +63,8 @@ export async function getIssnRangeMonthlyStatistics(begin: Date, endExclusive: D
 
 // Returns array of strings representing months between begin and end in format of: `<zero-padded month>/year`
 export function getMonthlyStatColumns(begin: Date, endExclusive: Date) {
-  const startMonth = begin.getUTCMonth() + 1;
-  const startYear = begin.getUTCFullYear();
+  const startMonth = begin.getMonth() + 1;
+  const startYear = begin.getFullYear();
 
   const end = new Date(endExclusive.getTime() - 1);
   const endMonth = end.getMonth() + 1;

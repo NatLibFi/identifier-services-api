@@ -77,10 +77,6 @@ export async function finalizeTransaction(ctx: TransactionContext, success: bool
 }
 
 export function validateGetById<T>(dbResult: T[]): T {
-  if (dbResult.length === 0 || dbResult[0] === undefined) {
-    throw new ApiError(HttpStatus.NOT_FOUND, 'Not found', 'Requested entry could not be found');
-  }
-
   if (dbResult.length > 1) {
     throw new ApiError(
       HttpStatus.INTERNAL_SERVER_ERROR,
@@ -89,12 +85,26 @@ export function validateGetById<T>(dbResult: T[]): T {
     );
   }
 
-  return dbResult[0];
+  const result = dbResult[0];
+
+  if (result === undefined) {
+    throw new ApiError(HttpStatus.NOT_FOUND, 'Not found', 'Requested entry could not be found');
+  }
+
+  return result;
 }
 
 // Validates that number of rows that were updated is exactly as given in parameter.
 export function validateRowsUpdatedExact(updateResult: UpdateResult, expectedChangedRows: number) {
-  if (Number(updateResult.numUpdatedRows) !== expectedChangedRows) {
+  if (updateResult.numUpdatedRows === null) {
+    throw new ApiError(
+      HttpStatus.INTERNAL_SERVER_ERROR,
+      'Internal server error',
+      `Expected operation to change ${expectedChangedRows} rows, but operation returned null instead.`,
+    );
+  }
+
+  if (updateResult.numUpdatedRows !== BigInt(expectedChangedRows)) {
     throw new ApiError(
       HttpStatus.INTERNAL_SERVER_ERROR,
       'Internal server error',
@@ -107,7 +117,15 @@ export function validateRowsUpdatedExact(updateResult: UpdateResult, expectedCha
 
 // Validates that number of rows that were updated is at most as given in parameter. Updates updating less than max number of rows are also accepted.
 export function validateRowsUpdatedMax(updateResult: UpdateResult, expectedMaxChangedRows: number) {
-  if (Number(updateResult.numUpdatedRows) > expectedMaxChangedRows) {
+  if (updateResult.numUpdatedRows === null) {
+    throw new ApiError(
+      HttpStatus.INTERNAL_SERVER_ERROR,
+      'Internal server error',
+      `Expected operation to change ${expectedMaxChangedRows} rows at maximum, but operation returned null instead.`,
+    );
+  }
+
+  if (updateResult.numUpdatedRows > BigInt(expectedMaxChangedRows)) {
     throw new ApiError(
       HttpStatus.INTERNAL_SERVER_ERROR,
       'Internal server error',
@@ -119,11 +137,19 @@ export function validateRowsUpdatedMax(updateResult: UpdateResult, expectedMaxCh
 }
 
 export function validateRowsDeleted(deleteResult: DeleteResult, expectedDeletedRows: number) {
+  if (deleteResult.numDeletedRows === null) {
+    throw new ApiError(
+      HttpStatus.INTERNAL_SERVER_ERROR,
+      'Internal server error',
+      `Expected operation to delete ${expectedDeletedRows} rows, but operation returned null instead.`,
+    );
+  }
+
   if (deleteResult.numDeletedRows !== BigInt(expectedDeletedRows)) {
     throw new ApiError(
       HttpStatus.INTERNAL_SERVER_ERROR,
       'Internal server error',
-      `Expected operation to delete ${expectedDeletedRows} rows, but operation changed ${Number(deleteResult.numDeletedRows)} rows instead.`,
+      `Expected operation to delete ${expectedDeletedRows} rows, but operation deleted ${Number(deleteResult.numDeletedRows)} rows instead.`,
     );
   }
 
@@ -131,6 +157,14 @@ export function validateRowsDeleted(deleteResult: DeleteResult, expectedDeletedR
 }
 
 export function validateRowsInserted(insertResult: InsertResult, expectedInsertedRows: number) {
+  if (insertResult.numInsertedOrUpdatedRows === null) {
+    throw new ApiError(
+      HttpStatus.INTERNAL_SERVER_ERROR,
+      'Internal server error',
+      `Expected operation to insert ${expectedInsertedRows} rows, but operation returned null instead.`,
+    );
+  }
+
   if (insertResult.numInsertedOrUpdatedRows !== BigInt(expectedInsertedRows)) {
     throw new ApiError(
       HttpStatus.INTERNAL_SERVER_ERROR,
@@ -147,37 +181,46 @@ export function getCurrentTime() {
 }
 
 export function removeUndefinedProperties<T>(entity: Partial<T>) {
-  if (typeof entity !== 'object' || entity === null || Object.keys(entity).length === 0) {
-    throw new Error(
-      'Given entry is not supported for removeUndefinedAttributes: verify paramtere is an object containing at least one property',
-    );
+  if (typeof entity !== 'object' || entity === null) {
+    throw new Error('Given entry is not supported for removeUndefinedAttributes: verify parameter is an object');
   }
+
+  const result: Partial<T> = {};
 
   Object.keys(entity).forEach((key) => {
     const value = entity[key as keyof T];
-    if (value === undefined) {
-      // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
-      delete entity[key as keyof T];
+    if (value !== undefined) {
+      // @ts-expect-error dynamically extended type
+      result[key] = value;
     }
+    return;
   });
 
-  return entity;
+  return result;
+}
+
+export function preprocessSearchText(searchText: string): string {
+  // https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/replace#specifying_a_string_as_the_replacement
+  return searchText
+    .replace(/[\\%_]/g, '\\$&')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 export function constructTextLikeSearch<DB, TB extends keyof DB>(
   eb: ExpressionBuilder<DB, TB>,
   attributeList: string[],
-  searchText: string,
+  preprocessedSearchText: string,
 ) {
   // @ts-expect-error dynamically constructed conditions
-  const conditions = attributeList.map((attr) => eb(eb.fn('lower', attr), 'like', searchText));
+  const conditions = attributeList.map((attr) => eb(eb.fn('lower', attr), 'like', preprocessedSearchText));
   return eb.or(conditions);
 }
 
 export function constructJsonContainsSearch<DB, TB extends keyof DB>(
   eb: ExpressionBuilder<DB, TB>,
   attribute: ReferenceExpression<DB, TB>,
-  searchText: string,
+  preprocessedSearchText: string,
 ) {
-  return eb(eb.fn('lower', [eb.fn('json_extract', [attribute, sql.lit('$')])]), 'like', searchText);
+  return eb(eb.fn('lower', [eb.fn('json_extract', [attribute, sql.lit('$')])]), 'like', preprocessedSearchText);
 }

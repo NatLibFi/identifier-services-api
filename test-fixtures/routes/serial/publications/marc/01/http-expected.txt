@@ -1,11 +1,12 @@
 LDR    00000nas a22000008i 4500
-008    260120c19909999fi z| ||      0|||b0fin| 
+008    260120c19909999fi z| m|      0|||b0fin| 
 022 0  ‡a1797-0008‡2_a
 040    ‡aFI-NL‡bfin‡erda
 041 0  ‡afin
 042    ‡afinb
 222  0 ‡aFoo title
 245 00 ‡aFoo title :‡bFoo subtitle.
+263    ‡a1990--
 264 1  ‡aFoobarila‡bFoo Publisher, ‡c1990-
 264 3  ‡aFoobarila :‡bFoo printer
 310    ‡aMuu

@@ -271,16 +271,16 @@ export function generate008(publicationInfo: CreateMarcRecordInformation): Contr
       SERIAL_PUBLICATION_TYPE.FREEPAPER,
     ];
 
-    if (!serialPublicationType || !publicationTypeMap.includes(serialPublicationType)) {
-      return '|';
-    }
-
     if (serialPublicationType === SERIAL_PUBLICATION_TYPE.NEWSPAPER) {
       return 'n';
     }
 
     if (serialPublicationType === SERIAL_PUBLICATION_TYPE.MONOGRAPHY) {
       return 'm';
+    }
+
+    if (!serialPublicationType || !publicationTypeMap.includes(serialPublicationType)) {
+      return '|';
     }
 
     return 'p';
@@ -361,7 +361,7 @@ export function generate022(publicationInfo: CreateMarcRecordInformation): DataF
 }
 
 export function generate024(publicationInfo: CreateMarcRecordInformation): DataField[] {
-  const { isElectronical, ismnIdentifiers } = publicationInfo;
+  const { isElectronical, ismnIdentifiers, manifestationType: recordManifestationType } = publicationInfo;
 
   if (!ismnIdentifiers) {
     return [];
@@ -375,16 +375,26 @@ export function generate024(publicationInfo: CreateMarcRecordInformation): DataF
         manifestationType,
       );
 
+      const isElectronicalSet = MONOGRAPH_MANIFESTATION_TYPES_SET.SET_ELECTRONICAL === manifestationType;
+
       // Two if clauses are defined for readability
-      if (isElectronical && !isElectronicalManifestationType) {
+      if (isElectronical && !isElectronicalManifestationType && !isElectronicalSet) {
         return null; // Note: these will be stripped by filter
       }
 
-      if (!isElectronical && isElectronicalManifestationType) {
+      if (!isElectronical && (isElectronicalManifestationType || isElectronicalSet)) {
         return null; // Note: these will be stripped by filter
       }
 
       const translatedManifestationType = translateManifestationType(manifestationType, 'fi-FI');
+
+      // Each electronical manifestation type will produce its own record
+      const isNotMatchingElectronicalManifestationType =
+        isElectronical && !isElectronicalSet && recordManifestationType !== manifestationType;
+
+      if (isElectronical && isNotMatchingElectronicalManifestationType) {
+        return null;
+      }
 
       return ismnIdentifiers.map((ismnIdentifier) => ({
         tag: '024',
@@ -545,9 +555,9 @@ export function generate255(publicationInfo: CreateMarcRecordInformation): DataF
 }
 
 export function generate263(publicationInfo: CreateMarcRecordInformation): DataField[] {
-  const { isMonograph, isSerial, publicationYear, publicationMonth } = publicationInfo;
+  const { isSerial, publicationYear, publicationMonth } = publicationInfo;
 
-  if (!isMonograph || !publicationYear) {
+  if (!publicationYear) {
     return [];
   }
 

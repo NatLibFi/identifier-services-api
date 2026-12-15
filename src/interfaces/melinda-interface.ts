@@ -36,16 +36,12 @@ export default function createMelindaInterface(melindaConfiguration: MelindaConf
         record_format: MARC_RECORD_FORMAT.MARC_RECORD_JS,
         record_filter,
       });
-    }
-
-    if (monograph_manifestation_id) {
+    } else if (monograph_manifestation_id) {
       // @ts-expect-error string would be returned only using MARC_RECORD_FORMAT.TEXT
       records = await createMonographPublicationManifestationMarc(monograph_manifestation_id, {
         record_format: MARC_RECORD_FORMAT.MARC_RECORD_JS,
       });
-    }
-
-    if (serial_publication_id) {
+    } else if (serial_publication_id) {
       // @ts-expect-error string would be returned only using MARC_RECORD_FORMAT.TEXT
       records = await createSerialPublicationMarc(serial_publication_id, {
         record_format: MARC_RECORD_FORMAT.MARC_RECORD_JS,
@@ -57,7 +53,7 @@ export default function createMelindaInterface(melindaConfiguration: MelindaConf
       throw new ApiError(
         HttpStatus.UNPROCESSABLE_ENTITY,
         'Unprocessable entity',
-        'No records was produces with given configuration',
+        'No records were produced with given configuration',
       );
     }
 
@@ -67,14 +63,6 @@ export default function createMelindaInterface(melindaConfiguration: MelindaConf
     }
 
     const results: MelindaSaveResult[] = [];
-
-    if (!apiClient) {
-      throw new ApiError(
-        HttpStatus.INTERNAL_SERVER_ERROR,
-        'Internal server error',
-        'Melinda API client definitions are missing from Identifier Services API. Please contact system administration.',
-      );
-    }
 
     await Promise.all(
       records.map(async (record) => {

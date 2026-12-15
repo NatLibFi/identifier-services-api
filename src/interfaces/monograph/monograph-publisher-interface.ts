@@ -12,6 +12,7 @@ import { isAdmin } from '../../utils/permission-utils.ts';
 import {
   constructJsonContainsSearch,
   getCurrentTime,
+  preprocessSearchText,
   removeUndefinedProperties,
   validateGetById,
   validateRowsDeleted,
@@ -240,18 +241,28 @@ export async function searchMonographPublisher(searchParameters: SearchMonograph
 
   // Process search that targets ISBN publisher identifier as separate block
   if (trimmedSearchText && useIsbnPublisherIdentifierSearch(trimmedSearchText) && !onlyIsmn) {
-    const result = await searchMonographPublisherWithRange(trimmedSearchText, limit, offset, user);
+    const result = await searchMonographPublisherWithRange(
+      preprocessSearchText(trimmedSearchText),
+      limit,
+      offset,
+      user,
+    );
     return result;
   }
 
   // Process search that targets ISMN publisher identifier as separate block
   if (trimmedSearchText && useIsmnPublisherIdentifierSearch(trimmedSearchText) && !onlyIsbn) {
-    const result = await searchMonographPublisherWithRange(trimmedSearchText, limit, offset, user);
+    const result = await searchMonographPublisherWithRange(
+      preprocessSearchText(trimmedSearchText),
+      limit,
+      offset,
+      user,
+    );
     return result;
   }
 
   if (trimmedSearchText) {
-    const normalizedSearch = `%${trimmedSearchText}%`.toLowerCase();
+    const normalizedSearch = `%${preprocessSearchText(trimmedSearchText)}%`.toLowerCase();
 
     query = query.where((eb) => {
       if (isAdmin(user)) {

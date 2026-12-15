@@ -9,6 +9,7 @@ import {
   finalizeTransaction,
   getCurrentTime,
   getTransaction,
+  preprocessSearchText,
   removeUndefinedProperties,
   validateGetById,
   validateRowsDeleted,
@@ -303,7 +304,7 @@ export async function searchSerialPublicationRequest(searchParameters: SearchSer
   let query = db.selectFrom('serial_publication_request');
 
   if (search_text) {
-    const normalizedSearch = `%${search_text.trim()}%`.toLowerCase();
+    const normalizedSearch = `%${preprocessSearchText(search_text)}%`.toLowerCase();
 
     query = query.where((eb) =>
       eb.or([

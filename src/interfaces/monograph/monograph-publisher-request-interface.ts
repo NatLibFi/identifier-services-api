@@ -2,6 +2,7 @@ import {
   finalizeTransaction,
   getCurrentTime,
   getTransaction,
+  preprocessSearchText,
   removeUndefinedProperties,
   validateGetById,
   validateRowsDeleted,
@@ -153,7 +154,7 @@ export async function searchMonographPublisherRequest(searchParameters: SearchMo
   let query = db.selectFrom('monograph_publisher_request').selectAll();
 
   if (search_text) {
-    const normalizedSearch = `%${search_text}%`.toLowerCase();
+    const normalizedSearch = `%${preprocessSearchText(search_text)}%`.toLowerCase();
 
     query = query.where((eb) =>
       eb.or([

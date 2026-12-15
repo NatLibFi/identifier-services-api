@@ -1,7 +1,7 @@
 import HttpStatus from 'http-status';
 
 import { ApiError } from '../utils/api-error.ts';
-import { getCurrentTime, removeUndefinedProperties } from './shared-interface-utils.ts';
+import { getCurrentTime, removeUndefinedProperties, validateRowsUpdatedExact } from './shared-interface-utils.ts';
 
 import { getKysely } from '../db/database.ts';
 import { asMessageTemplateAdminRead } from '../dtl/message-template-dtl.ts';
@@ -34,8 +34,8 @@ export async function getMessageTemplate(params: MessageTemplateRetrieveHttpPara
 
   if (dbResult.length > 1) {
     throw new ApiError(
-      HttpStatus.CONFLICT,
-      'Conflict',
+      HttpStatus.INTERNAL_SERVER_ERROR,
+      'Internal server error',
       `There exists too many message templates with given query (IDs ${dbResult.map((r) => r.id).join(', ')}).`,
     );
   }
@@ -59,15 +59,13 @@ export async function updateMessageTemplate(
       modified: getCurrentTime(),
     };
 
-    const { numChangedRows } = await trx
+    const updateResult = await trx
       .updateTable('message_template')
       .set(removeUndefinedProperties(updateValues))
       .where('id', '=', messageTemplateId)
       .executeTakeFirstOrThrow();
 
-    if (Number(numChangedRows) !== 1) {
-      throw new Error('Update unexpectedly changed more or less than one row');
-    }
+    validateRowsUpdatedExact(updateResult, 1);
   });
 
   return;

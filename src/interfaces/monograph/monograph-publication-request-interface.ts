@@ -11,6 +11,7 @@ import {
   finalizeTransaction,
   getCurrentTime,
   getTransaction,
+  preprocessSearchText,
   removeUndefinedProperties,
   validateGetById,
   validateRowsUpdatedExact,
@@ -201,7 +202,7 @@ export async function searchMonographPublicationRequest(searchParameters: Search
     .select(['monograph_publication.primary_title as publication_primary_title']);
 
   if (search_text) {
-    const normalizedSearch = `%${search_text}%`.toLowerCase();
+    const normalizedSearch = `%${preprocessSearchText(search_text)}%`.toLowerCase();
 
     query = query.where((eb) =>
       eb.or([

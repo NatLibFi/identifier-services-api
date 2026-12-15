@@ -7,6 +7,7 @@ import {
   finalizeTransaction,
   getCurrentTime,
   getTransaction,
+  preprocessSearchText,
   removeUndefinedProperties,
   validateGetById,
   validateRowsDeleted,
@@ -214,7 +215,7 @@ export async function searchSerialPublisher(searchParameters: SearchSerialPublis
   let query = db.selectFrom('serial_publisher');
 
   if (search_text) {
-    const normalizedSearch = `%${search_text.trim()}%`.toLowerCase();
+    const normalizedSearch = `%${preprocessSearchText(search_text)}%`.toLowerCase();
 
     query = query.where((eb) =>
       eb.or([
@@ -239,7 +240,7 @@ export async function searchSerialPublisher(searchParameters: SearchSerialPublis
 }
 
 export async function serialPublisherAutocomplete(search_text: string) {
-  const normalizedSearch = `%${search_text.trim()}%`.toLowerCase();
+  const normalizedSearch = `%${preprocessSearchText(search_text)}%`.toLowerCase();
 
   const db = getKysely();
   const result = await db
