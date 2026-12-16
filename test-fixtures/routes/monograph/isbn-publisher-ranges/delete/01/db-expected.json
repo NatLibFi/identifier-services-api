@@ -57,5 +57,16 @@
   "isbn_publisher_range": [],
   "monograph_identifier_batch": [],
   "isbn_identifier": [],
-  "monograph_message": []
+  "monograph_message": [],
+  "monograph_audit_entry": [
+    {
+      "id": 1,
+      "user": "admin",
+      "operation": "ISBN_PUBLISHER_RANGE_DELETE",
+      "primary_table": "isbn_publisher_range",
+      "primary_table_primary_key": 1,
+      "created": "2026-01-20T12:00:00.000Z",
+      "comment": "Publisher identifier: 978-951-95000"
+    }
+  ]
 }

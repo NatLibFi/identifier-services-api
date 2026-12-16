@@ -5,8 +5,6 @@ import { ISBN_RANGE_MAX_LENGTH } from '../../constants/monograph/isbn-constants.
 import { generateRangeArray } from '../../utils/generic-utils.ts';
 import { testRangeOverlap } from './monograph-range-utils.ts';
 
-import { getKysely } from '../../db/database.ts';
-
 import type { Database } from '../../db/types.ts';
 import type { IsbnRangeSelect } from '../../db/types/monograph/types-isbn-range.ts';
 import type { CreateIsbnRangeHttp } from '../../validations/monograph/isbn-range-validation.ts';
@@ -41,13 +39,12 @@ export async function getIsbnRangeConflicts(isbnRangeCreateDoc: CreateIsbnRangeH
   return conflictingRanges;
 }
 
-export async function getAvailableIsbnPublisherRanges(isbnRange: IsbnRangeSelect) {
-  const db = getKysely();
-
+export async function getAvailableIsbnPublisherRanges(isbnRange: IsbnRangeSelect, trx: Transaction<Database>) {
   const isbnRangePublisherIdentifiers = getAllIsbnPublisherRanges(isbnRange);
-  const associatedIsbnPublisherRanges = await db
+  const associatedIsbnPublisherRanges = await trx
     .selectFrom('isbn_publisher_range')
     .selectAll()
+    .forUpdate()
     .where('isbn_range_id', '=', isbnRange.id)
     .execute();
 

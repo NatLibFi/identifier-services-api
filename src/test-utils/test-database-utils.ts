@@ -13,6 +13,7 @@ import { createIsmnIdentifierTable } from './test-migrations/monograph/ismn-iden
 import { createIsmnPublisherRangeTable } from './test-migrations/monograph/ismn-publisher-range-test-migrations.ts';
 import { createIsmnRangeTable } from './test-migrations/monograph/ismn-range-test-migrations.ts';
 import { createMessageTemplateTable } from './test-migrations/monograph/message-template-test-migrations.ts';
+import { createMonographAuditEntryTable } from './test-migrations/monograph/monograph-audit-entry-test-migrations.ts';
 import { createMonographIdentifierBatchDownloadTable } from './test-migrations/monograph/monograph-identifier-batch-download.ts';
 import { createMonographIdentifierBatchTable } from './test-migrations/monograph/monograph-identifier-batch.ts';
 import { createMonographMessagePublicationManifestationTable } from './test-migrations/monograph/monograph-message-publication-manifestation-test-migrations.ts';
@@ -26,6 +27,7 @@ import { createMonographPublisherRequestTable } from './test-migrations/monograp
 import { createMonographPublisherTable } from './test-migrations/monograph/monograph-publisher-test-migrations.ts';
 import { createIssnIdentifierTable } from './test-migrations/serial/issn-identifier-test-migrations.ts';
 import { createIssnRangeTable } from './test-migrations/serial/issn-range-test-migrations.ts';
+import { createSerialAuditEntryTable } from './test-migrations/serial/serial-audit-entry-test-migrations.ts';
 import { createSerialMessageTable } from './test-migrations/serial/serial-message-test-migrations.ts';
 import { createSerialPublicationArchiveTable } from './test-migrations/serial/serial-publication-archive-test-migrations.ts';
 import { createSerialPublicationRequestArchiveTable } from './test-migrations/serial/serial-publication-request-archive-migrations.ts';
@@ -234,6 +236,13 @@ function getTableInfo(dbInit: Record<string, TestDatabaseTableInit[]>, table: st
       dataEntries: dbInit['monograph_message_publication_manifestation'],
       jsonColumns: [],
     },
+    monograph_audit_entry: {
+      table: 'monograph_audit_entry',
+      constructorFn: createMonographAuditEntryTable,
+      // @ts-expect-error implicit expectation of having defined key for tests
+      dataEntries: dbInit['monograph_audit_entry'],
+      jsonColumns: [],
+    },
     message_template: {
       table: 'message_template',
       constructorFn: createMessageTemplateTable,
@@ -297,6 +306,13 @@ function getTableInfo(dbInit: Record<string, TestDatabaseTableInit[]>, table: st
       // @ts-expect-error implicit expectation of having defined key for tests
       dataEntries: dbInit['serial_message'],
       jsonColumns: [], // For inserts JSON.stringify must be called manually. This is a quick hack for doing so for entries in db-init.json
+    },
+    serial_audit_entry: {
+      table: 'serial_audit_entry',
+      constructorFn: createSerialAuditEntryTable,
+      // @ts-expect-error implicit expectation of having defined key for tests
+      dataEntries: dbInit['serial_audit_entry'],
+      jsonColumns: [],
     },
   };
 

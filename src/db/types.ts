@@ -1,3 +1,4 @@
+import type { AuditEntry } from './types/audit-entry.ts';
 import type { MessageTemplate } from './types/message-template.ts';
 import type { IsbnIdentifier } from './types/monograph/types-isbn-identifier.ts';
 import type { IsbnPublisherRange } from './types/monograph/types-isbn-publisher-range.ts';
@@ -50,6 +51,8 @@ export interface Database {
   monograph_message: MonographMessage;
   monograph_message_publication_manifestation: MonographMessagePublicationManifestation;
 
+  monograph_audit_entry: AuditEntry;
+
   message_template: MessageTemplate;
 
   // Serial
@@ -65,4 +68,28 @@ export interface Database {
   serial_publication_request_archive: SerialPublicationRequestArchive;
 
   serial_message: SerialMessage;
+
+  serial_audit_entry: AuditEntry;
 }
+
+export const DB_TABLES = {
+  ISBN_RANGE: 'isbn_range',
+  ISBN_PUBLISHER_RANGE: 'isbn_publisher_range',
+  MONO_PUBLISHER: 'monograph_publisher',
+  MONO_PUBLISHER_REQUEST: 'monograph_publisher_request',
+  MONO_PUBLICATION: 'monograph_publication',
+  MONO_PUBLICATION_REQUEST: 'monograph_publication_request',
+  MONO_EXPRESSION: 'monograph_publication_expression',
+  MONO_MANIFESTATION: 'monograph_publication_manifestation',
+  MONO_IDENTIFIER_BATCH: 'monograph_identifier_batch',
+  MONO_AUDIT_ENTRY: 'monograph_audit_entry',
+  MONO_MESSAGE: 'monograph_message',
+
+  ISSN_RANGE: 'issn_range',
+  ISSN_IDENTIFIER: 'issn_identifier',
+  SERIAL_PUBLISHER: 'serial_publisher',
+  SERIAL_PUBLICATION: 'serial_publication',
+  SERIAL_PUBLICATION_REQUEST: 'serial_publication_request',
+  SERIAL_MESSAGE: 'serial_message',
+  SERIAL_AUDIT_ENTRY: 'serial_audit_entry',
+} as const satisfies Record<string, keyof Database>;

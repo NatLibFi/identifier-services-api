@@ -2,7 +2,9 @@ import HttpStatus from 'http-status';
 
 import { ApiError } from '../../utils/api-error.ts';
 import {
+  finalizeTransaction,
   getCurrentTime,
+  getTransaction,
   validateGetById,
   validateRowsDeleted,
   validateRowsInserted,
@@ -83,13 +85,22 @@ export async function createIsbnRange(isbnRangeCreateDoc: CreateIsbnRangeHttp, u
 }
 
 export async function readIsbnRange(id: number): Promise<IsbnRangeAdminRead> {
-  const db = getKysely();
-  const dbResult = await db.selectFrom('isbn_range').selectAll().where('id', '=', id).execute();
+  const ctx = await getTransaction();
 
-  const isbnRangeResult = validateGetById<IsbnRangeSelect>(dbResult);
-  const availablePublisherRanges = await getAvailableIsbnPublisherRanges(isbnRangeResult);
+  try {
+    const dbResult = await ctx.transaction.selectFrom('isbn_range').selectAll().where('id', '=', id).execute();
 
-  return asIsbnRangeAdminRead(isbnRangeResult, availablePublisherRanges);
+    const isbnRangeResult = validateGetById<IsbnRangeSelect>(dbResult);
+    const availablePublisherRanges = await getAvailableIsbnPublisherRanges(isbnRangeResult, ctx.transaction);
+
+    const result = asIsbnRangeAdminRead(isbnRangeResult, availablePublisherRanges);
+
+    await finalizeTransaction(ctx, true);
+    return result;
+  } catch (error) {
+    await finalizeTransaction(ctx, false);
+    throw error;
+  }
 }
 
 export async function updateIsbnRange(id: number, isbnRangeUpdateDoc: UpdateIsbnRangeHttp, user: RequestUser) {

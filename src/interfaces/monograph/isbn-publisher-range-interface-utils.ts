@@ -1,14 +1,15 @@
+import type { Transaction } from 'kysely';
+
 import ISBN from 'isbn3';
 
 import { SYSTEM_USER, ISBN_IDENTIFIER_LENGTH } from '../../constants.ts';
 import { ISBN_VALID_GS1, ISBN_VALID_REGISTRATION_GROUPS } from '../../constants/monograph/isbn-constants.ts';
 
-import { getCurrentTime } from '../shared-interface-utils.ts';
+import { finalizeTransaction, getCurrentTime, getTransaction } from '../shared-interface-utils.ts';
 import { validateIsbnIdentifier } from './isbn-identifier-utils.ts';
 import { calculateIsbnIsmnCheckDigit } from './monograph-identifier-utils.ts';
 
-import { getKysely } from '../../db/database.ts';
-
+import type { Database } from '../../db/types.ts';
 import type { IsbnIdentifierInsert } from '../../db/types/monograph/types-isbn-identifier.ts';
 import type { IsbnPublisherRangeSelect } from '../../db/types/monograph/types-isbn-publisher-range.ts';
 import type { IsbnRangeSelect } from '../../db/types/monograph/types-isbn-range.ts';
@@ -130,38 +131,49 @@ export function isbnPublisherRangeContainsIdentifier(range: IsbnRangeSelect, pub
   return true;
 }
 
-export async function canDeleteIsbnPublisherRange(isbnPublisherRange: IsbnPublisherRangeSelect) {
-  // Test if any identifier associated with ISBN publisher range is assigned to manifestation or batch
-  const db = getKysely();
-  const { count: identifierUsedCount } = await db
-    .selectFrom('isbn_identifier')
-    .select(db.fn.countAll<number>().as('count'))
-    .where('isbn_publisher_range_id', '=', isbnPublisherRange.id)
-    .where((eb) =>
-      eb.or([
-        eb('monograph_publication_manifestation_id', 'is not', null),
-        eb('monograph_identifier_batch_id', 'is not', null),
-      ]),
-    )
-    .executeTakeFirstOrThrow();
+export async function canDeleteIsbnPublisherRange(
+  isbnPublisherRange: IsbnPublisherRangeSelect,
+  trx: Transaction<Database>,
+) {
+  const ctx = await getTransaction(trx);
 
-  if (identifierUsedCount !== 0) {
-    return { result: false, reason: 'has assigned identifiers' };
+  try {
+    // Test if any identifier associated with ISBN publisher range is assigned to manifestation or batch
+    const { count: identifierUsedCount } = await ctx.transaction
+      .selectFrom('isbn_identifier')
+      .select(ctx.transaction.fn.countAll<number>().as('count'))
+      .where('isbn_publisher_range_id', '=', isbnPublisherRange.id)
+      .where((eb) =>
+        eb.or([
+          eb('monograph_publication_manifestation_id', 'is not', null),
+          eb('monograph_identifier_batch_id', 'is not', null),
+        ]),
+      )
+      .executeTakeFirstOrThrow();
+
+    if (identifierUsedCount !== 0) {
+      return { result: false, reason: 'has assigned identifiers' };
+    }
+
+    // Check if any message is directly associated with the ISBN publisher range
+    // If a message is associated with the publisher range, it means identifiers have been made public
+    const { numMessages } = await ctx.transaction
+      .selectFrom('monograph_message')
+      .select(ctx.transaction.fn.countAll<number>().as('numMessages'))
+      .where('isbn_publisher_range_id', '=', isbnPublisherRange.id)
+      .executeTakeFirstOrThrow();
+
+    await finalizeTransaction(ctx, true);
+
+    if (numMessages !== 0) {
+      return { result: false, reason: 'has associated messages' };
+    }
+
+    return { result: true };
+  } catch (error) {
+    await finalizeTransaction(ctx, false);
+    throw error;
   }
-
-  // Check if any message is directly associated with the ISBN publisher range
-  // If a message is associated with the publisher range, it means identifiers have been made public
-  const { numMessages } = await db
-    .selectFrom('monograph_message')
-    .select(db.fn.countAll<number>().as('numMessages'))
-    .where('isbn_publisher_range_id', '=', isbnPublisherRange.id)
-    .executeTakeFirstOrThrow();
-
-  if (numMessages !== 0) {
-    return { result: false, reason: 'has associated messages' };
-  }
-
-  return { result: true };
 }
 
 export function generateIsbnIdentifierDbEntry(
