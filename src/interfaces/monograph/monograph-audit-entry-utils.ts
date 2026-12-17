@@ -15,7 +15,7 @@ export async function createMonographAuditEntry(
   // TODO: remove after development of audit entries for monographs has been finalized
 
   // console.log(
-  //   JSON.stringify({ id: Number(insertResult.insertId), ...auditEntry, comment: auditEntry.comment ?? null }),
+  // JSON.stringify({ id: Number(insertResult.insertId), ...auditEntry, comment: auditEntry.comment ?? null }),
   // );
 
   return Number(insertResult.insertId);

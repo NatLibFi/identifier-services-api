@@ -75,6 +75,10 @@ export interface Database {
 export const DB_TABLES = {
   ISBN_RANGE: 'isbn_range',
   ISBN_PUBLISHER_RANGE: 'isbn_publisher_range',
+  ISMN_RANGE: 'ismn_range',
+  ISMN_PUBLISHER_RANGE: 'ismn_publisher_range',
+  ISBN_IDENTIFIER: 'isbn_identifier',
+  ISMN_IDENTIFIER: 'ismn_identifier',
   MONO_PUBLISHER: 'monograph_publisher',
   MONO_PUBLISHER_REQUEST: 'monograph_publisher_request',
   MONO_PUBLICATION: 'monograph_publication',

@@ -4,6 +4,7 @@ import HttpStatus from 'http-status';
 
 import { MONOGRAPH_EXPRESSION_TYPES } from '../../constants.ts';
 import { ISMN_VALID_GS1, ISMN_VALID_REGISTRATION_GROUPS } from '../../constants/monograph/ismn-constants.ts';
+import { ISMN_IDENTIFIER_AUDIT_OPERATIONS } from '../../constants/monograph/monograph-audit-operations.ts';
 
 import { ApiError } from '../../utils/api-error.ts';
 import {
@@ -12,8 +13,10 @@ import {
   getTransaction,
   validateRowsUpdatedExact,
 } from '../shared-interface-utils.ts';
+import { createMonographAuditEntry } from './monograph-audit-entry-utils.ts';
 
-import type { Database } from '../../db/types.ts';
+import { DB_TABLES, type Database } from '../../db/types.ts';
+
 import type { RequestUser } from '../../generic-types.ts';
 
 export async function getAssignableIsmnIdentifierStrings(
@@ -163,6 +166,7 @@ export async function assignIsmnIdentifier(
     .where('ismn_identifier.identifier', '=', identifierString)
     .where('ismn_identifier.monograph_publication_manifestation_id', 'is', null)
     .where('ismn_identifier.monograph_identifier_batch_id', 'is', null)
+    .forUpdate()
     .executeTakeFirstOrThrow();
 
   // Sanity check: monograph publisher id must exist for identifier
@@ -230,11 +234,13 @@ export async function assignIsmnIdentifier(
   }
 
   // Assign identifier and verify result
+  const currentTime = getCurrentTime();
+
   const assignResult = await trx
     .updateTable('ismn_identifier')
     .set({
       monograph_publication_manifestation_id: manifestationId,
-      modified: getCurrentTime(),
+      modified: currentTime,
       modified_by: user.id,
     })
     .where('id', '=', ismnIdentifier.id)
@@ -243,22 +249,58 @@ export async function assignIsmnIdentifier(
 
   validateRowsUpdatedExact(assignResult, 1);
 
+  // Track event
+  await createMonographAuditEntry(
+    {
+      user: user.id,
+      operation: ISMN_IDENTIFIER_AUDIT_OPERATIONS.ASSIGN,
+      primary_table: DB_TABLES.ISMN_IDENTIFIER,
+      primary_table_primary_key: ismnIdentifier.id,
+      created: currentTime,
+      comment: `Manifestation id: ${manifestation.id}, ISMN identifier: ${ismnIdentifier.identifier}`,
+    },
+    trx,
+  );
+
   return;
 }
 
 export async function revokeIsmnIdentifier(manifestationId: number, trx: Transaction<Database>, user: RequestUser) {
-  const revokeResult = await trx
-    .updateTable('ismn_identifier')
-    .set({
-      monograph_publication_manifestation_id: null,
-      modified: getCurrentTime(),
-      modified_by: user.id,
-    })
+  const currentTime = getCurrentTime();
+
+  const ismnIdentifierInfo = await trx
+    .selectFrom('ismn_identifier')
+    .select(['id', 'identifier'])
     .where('monograph_publication_manifestation_id', '=', manifestationId)
     .where('monograph_identifier_batch_id', 'is', null) // Sanity check
     .executeTakeFirstOrThrow();
 
+  const revokeResult = await trx
+    .updateTable('ismn_identifier')
+    .set({
+      monograph_publication_manifestation_id: null,
+      modified: currentTime,
+      modified_by: user.id,
+    })
+    .where('monograph_publication_manifestation_id', '=', manifestationId)
+    .where('monograph_identifier_batch_id', 'is', null) // Sanity check
+    .where('id', '=', ismnIdentifierInfo.id) // Sanity check
+    .executeTakeFirstOrThrow();
+
   validateRowsUpdatedExact(revokeResult, 1);
+
+  // Track event
+  await createMonographAuditEntry(
+    {
+      user: user.id,
+      operation: ISMN_IDENTIFIER_AUDIT_OPERATIONS.REVOKE,
+      primary_table: DB_TABLES.ISMN_IDENTIFIER,
+      primary_table_primary_key: ismnIdentifierInfo.id,
+      created: currentTime,
+      comment: `Manifestation id: ${manifestationId}, ISMN identifier: ${ismnIdentifierInfo.identifier}`,
+    },
+    trx,
+  );
 
   return;
 }

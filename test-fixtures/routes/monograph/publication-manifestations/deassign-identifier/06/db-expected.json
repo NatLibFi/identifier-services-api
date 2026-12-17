@@ -98,7 +98,14 @@
       "monograph_publication_id": 1,
       "expression_type": "SHEET_MUSIC",
       "expression_language": "SWE",
-      "authors": [{ "first_name": "Erkki", "last_name": "Esimerkki", "isni": null, "roles": ["AUTHOR"] }],
+      "authors": [
+        {
+          "first_name": "Erkki",
+          "last_name": "Esimerkki",
+          "isni": null,
+          "roles": ["AUTHOR"]
+        }
+      ],
       "title": "Example title",
       "subtitle": "Example subtitle",
       "map_scale": null,
@@ -118,7 +125,13 @@
       "manifestation_edition": null,
       "publication_year": "2024",
       "publication_month": "12",
-      "series": [{ "name": "Example series", "issn": "1234-4321", "volume": "1" }],
+      "series": [
+        {
+          "name": "Example series",
+          "issn": "1234-4321",
+          "volume": "1"
+        }
+      ],
       "printing_information": [
         {
           "printing_house": "Example Print Oy",
@@ -141,7 +154,13 @@
       "manifestation_edition": null,
       "publication_year": "2024",
       "publication_month": "12",
-      "series": [{ "name": "Example series", "issn": "1234-4321", "volume": "1" }],
+      "series": [
+        {
+          "name": "Example series",
+          "issn": "1234-4321",
+          "volume": "1"
+        }
+      ],
       "printing_information": [],
       "cancelled": false,
       "created": "2025-01-20T12:00:00.000Z",
@@ -165,5 +184,16 @@
     }
   ],
   "monograph_message": [],
-  "monograph_message_publication_manifestation": []
+  "monograph_message_publication_manifestation": [],
+  "monograph_audit_entry": [
+    {
+      "id": 1,
+      "user": "admin",
+      "operation": "ISMN_REVOKE",
+      "primary_table": "ismn_identifier",
+      "primary_table_primary_key": 1,
+      "created": "2026-01-20T12:00:00.000Z",
+      "comment": "Manifestation id: 1, ISMN identifier: 979-0-9001750-0-7"
+    }
+  ]
 }
