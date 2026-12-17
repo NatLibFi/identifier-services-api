@@ -13,5 +13,16 @@
       "modified_by": "admin"
     }
   ],
-  "isbn_publisher_range": []
+  "isbn_publisher_range": [],
+  "monograph_audit_entry": [
+    {
+      "id": 1,
+      "user": "admin",
+      "operation": "ISBN_RANGE_EDIT",
+      "primary_table": "isbn_range",
+      "primary_table_primary_key": 1,
+      "created": "2026-01-20T12:00:00.000Z",
+      "comment": "Old: 99000-99999, New: 99000-99998"
+    }
+  ]
 }

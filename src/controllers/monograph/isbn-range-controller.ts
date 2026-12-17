@@ -42,7 +42,7 @@ export async function updateIsbnRange(req: Request, res: Response, next: NextFun
 
 export async function deleteIsbnRange(req: Request, res: Response, next: NextFunction) {
   try {
-    await isbnRangeInterface.deleteIsbnRange(Number(req.params['id']));
+    await isbnRangeInterface.deleteIsbnRange(Number(req.params['id']), req.user);
     return res.status(HttpStatus.NO_CONTENT).end();
   } catch (error) {
     return next(error);

@@ -1,5 +1,7 @@
 import HttpStatus from 'http-status';
 
+import { ISBN_RANGE_AUDIT_OPERATIONS } from '../../constants/monograph/monograph-audit-operations.ts';
+
 import { ApiError } from '../../utils/api-error.ts';
 import {
   finalizeTransaction,
@@ -15,8 +17,10 @@ import {
   getAvailableIsbnPublisherRanges,
   getIsbnRangeConflicts,
 } from './isbn-range-interface-utils.ts';
+import { createMonographAuditEntry } from './monograph-audit-entry-utils.ts';
 
 import { getKysely } from '../../db/database.ts';
+import { DB_TABLES } from '../../db/types.ts';
 import {
   asIsbnRangeAdminReadList,
   asIsbnRangeAdminRead,
@@ -48,10 +52,11 @@ export async function getIsbnRanges() {
 
 export async function createIsbnRange(isbnRangeCreateDoc: CreateIsbnRangeHttp, user: RequestUser) {
   const { gs1, registration_group, range_begin, range_end } = isbnRangeCreateDoc;
-  const db = getKysely();
 
-  const result = await db.transaction().execute(async (trx) => {
-    const conflictingIsbnRanges = await getIsbnRangeConflicts(isbnRangeCreateDoc, trx);
+  const ctx = await getTransaction();
+
+  try {
+    const conflictingIsbnRanges = await getIsbnRangeConflicts(isbnRangeCreateDoc, ctx.transaction);
 
     if (conflictingIsbnRanges.length > 0) {
       throw new ApiError(
@@ -61,7 +66,9 @@ export async function createIsbnRange(isbnRangeCreateDoc: CreateIsbnRangeHttp, u
       );
     }
 
-    const createResult = await trx
+    const currentTime = getCurrentTime();
+
+    const createResult = await ctx.transaction
       .insertInto('isbn_range')
       .values({
         gs1,
@@ -69,19 +76,35 @@ export async function createIsbnRange(isbnRangeCreateDoc: CreateIsbnRangeHttp, u
         range_begin,
         range_end,
         active: true,
-        created: getCurrentTime(),
+        created: currentTime,
         created_by: user.id,
-        modified: getCurrentTime(),
+        modified: currentTime,
         modified_by: user.id,
       })
       .executeTakeFirstOrThrow();
 
     validateRowsInserted(createResult, 1);
 
-    return Number(createResult.insertId);
-  });
+    const result = { id: Number(createResult.insertId) };
 
-  return { id: result };
+    await createMonographAuditEntry(
+      {
+        user: user.id,
+        operation: ISBN_RANGE_AUDIT_OPERATIONS.CREATE,
+        primary_table: DB_TABLES.ISBN_RANGE,
+        primary_table_primary_key: result.id,
+        created: currentTime,
+      },
+      ctx.transaction,
+    );
+
+    await finalizeTransaction(ctx, true);
+
+    return result;
+  } catch (error) {
+    await finalizeTransaction(ctx, false);
+    throw error;
+  }
 }
 
 export async function readIsbnRange(id: number): Promise<IsbnRangeAdminRead> {
@@ -116,16 +139,13 @@ export async function updateIsbnRange(id: number, isbnRangeUpdateDoc: UpdateIsbn
   return;
 }
 
-export async function deleteIsbnRange(id: number) {
-  const db = getKysely();
+export async function deleteIsbnRange(id: number, user: RequestUser) {
+  const ctx = await getTransaction();
 
-  // Read to confirm range exists - this will also take care of returning 404
-  await readIsbnRange(id);
-
-  await db.transaction().execute(async (trx) => {
-    const { count: numAssociatedPublisherRanges } = await trx
+  try {
+    const { count: numAssociatedPublisherRanges } = await ctx.transaction
       .selectFrom('isbn_publisher_range')
-      .select(trx.fn.countAll<number>().as('count'))
+      .select(ctx.transaction.fn.countAll<number>().as('count'))
       .where('isbn_range_id', '=', id)
       .executeTakeFirstOrThrow();
 
@@ -137,18 +157,32 @@ export async function deleteIsbnRange(id: number) {
       );
     }
 
-    const deleteResult = await trx.deleteFrom('isbn_range').where('id', '=', id).executeTakeFirstOrThrow();
+    const deleteResult = await ctx.transaction.deleteFrom('isbn_range').where('id', '=', id).executeTakeFirstOrThrow();
     validateRowsDeleted(deleteResult, 1);
-  });
 
-  return;
+    await createMonographAuditEntry(
+      {
+        user: user.id,
+        operation: ISBN_RANGE_AUDIT_OPERATIONS.DELETE,
+        primary_table: DB_TABLES.ISBN_RANGE,
+        primary_table_primary_key: id,
+        created: getCurrentTime(),
+      },
+      ctx.transaction,
+    );
+
+    await finalizeTransaction(ctx, true);
+  } catch (error) {
+    await finalizeTransaction(ctx, false);
+    throw error;
+  }
 }
 
 export async function processIsbnRangeActiveEdit(id: number, active: boolean, user: RequestUser) {
-  const db = getKysely();
+  const ctx = await getTransaction();
 
-  await db.transaction().execute(async (trx) => {
-    const dbResult = await trx
+  try {
+    const dbResult = await ctx.transaction
       .selectFrom('isbn_range')
       .selectAll()
       .where('id', '=', id)
@@ -169,9 +203,9 @@ export async function processIsbnRangeActiveEdit(id: number, active: boolean, us
     }
 
     if (active) {
-      const { taken } = await trx
+      const { taken } = await ctx.transaction
         .selectFrom('isbn_publisher_range')
-        .select(trx.fn.countAll<number>().as('taken'))
+        .select(ctx.transaction.fn.countAll<number>().as('taken'))
         .where('isbn_range_id', '=', id)
         .executeTakeFirstOrThrow();
 
@@ -187,7 +221,7 @@ export async function processIsbnRangeActiveEdit(id: number, active: boolean, us
       }
     }
 
-    const updateResult = await trx
+    const updateResult = await ctx.transaction
       .updateTable('isbn_range')
       .set({
         active,
@@ -198,9 +232,14 @@ export async function processIsbnRangeActiveEdit(id: number, active: boolean, us
       .executeTakeFirstOrThrow();
 
     validateRowsUpdatedExact(updateResult, 1);
-  });
 
-  return;
+    await finalizeTransaction(ctx, true);
+
+    return;
+  } catch (error) {
+    await finalizeTransaction(ctx, false);
+    throw error;
+  }
 }
 
 export async function processIsbnRangeEdit(
@@ -209,9 +248,10 @@ export async function processIsbnRangeEdit(
   range_end: string | undefined,
   user: RequestUser,
 ) {
-  const db = getKysely();
-  await db.transaction().execute(async (trx) => {
-    const dbResult = await trx
+  const ctx = await getTransaction();
+
+  try {
+    const dbResult = await ctx.transaction
       .selectFrom('isbn_range')
       .selectAll()
       .where('id', '=', id)
@@ -262,7 +302,7 @@ export async function processIsbnRangeEdit(
     }
 
     // Find potential conflicts with other ranges that what is being processed
-    const conflictingIsbnRanges = await getIsbnRangeConflicts(proposedRangeEdit, trx);
+    const conflictingIsbnRanges = await getIsbnRangeConflicts(proposedRangeEdit, ctx.transaction);
     const filteredConflictingIsbnRanges = conflictingIsbnRanges.filter((isbnRange) => isbnRange.id !== currentRange.id);
 
     if (filteredConflictingIsbnRanges.length > 0) {
@@ -273,19 +313,36 @@ export async function processIsbnRangeEdit(
       );
     }
 
-    const updateResult = await trx
+    const currentTime = getCurrentTime();
+
+    const updateResult = await ctx.transaction
       .updateTable('isbn_range')
       .set({
         range_begin: proposedRangeEdit.range_begin,
         range_end: proposedRangeEdit.range_end,
         modified_by: user.id,
-        modified: getCurrentTime(),
+        modified: currentTime,
       })
       .where('id', '=', id)
       .executeTakeFirstOrThrow();
 
     validateRowsUpdatedExact(updateResult, 1);
-  });
 
-  return;
+    await createMonographAuditEntry(
+      {
+        user: user.id,
+        operation: ISBN_RANGE_AUDIT_OPERATIONS.EDIT,
+        primary_table: DB_TABLES.ISBN_RANGE,
+        primary_table_primary_key: id,
+        created: currentTime,
+        comment: `Old: ${currentRange.range_begin}-${currentRange.range_end}, New: ${proposedRangeEdit.range_begin}-${proposedRangeEdit.range_end}`,
+      },
+      ctx.transaction,
+    );
+
+    await finalizeTransaction(ctx, true);
+  } catch (error) {
+    await finalizeTransaction(ctx, false);
+    throw error;
+  }
 }

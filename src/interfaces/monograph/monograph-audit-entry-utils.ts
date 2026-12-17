@@ -13,10 +13,10 @@ export async function createMonographAuditEntry(
   validateRowsInserted(insertResult, 1);
 
   // TODO: remove after development of audit entries for monographs has been finalized
-  // eslint-disable-next-line no-console
-  console.log(
-    JSON.stringify({ id: Number(insertResult.insertId), ...auditEntry, comment: auditEntry.comment ?? null }),
-  );
+
+  // console.log(
+  //   JSON.stringify({ id: Number(insertResult.insertId), ...auditEntry, comment: auditEntry.comment ?? null }),
+  // );
 
   return Number(insertResult.insertId);
 }
