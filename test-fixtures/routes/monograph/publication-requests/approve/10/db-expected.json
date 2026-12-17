@@ -466,5 +466,42 @@
   "ismn_identifier": [],
   "monograph_message": [],
   "monograph_message_publication_manifestation": [],
-  "monograph_audit_entry": []
+  "monograph_audit_entry": [
+    {
+      "id": 1,
+      "user": "admin",
+      "operation": "ISBN_ASSIGN",
+      "primary_table": "isbn_identifier",
+      "primary_table_primary_key": 10,
+      "created": "2026-01-20T12:00:00.000Z",
+      "comment": "Manifestation id: 1, ISBN identifier: 978-951-95000-9-6"
+    },
+    {
+      "id": 2,
+      "user": "admin",
+      "operation": "ISBN_ASSIGN",
+      "primary_table": "isbn_identifier",
+      "primary_table_primary_key": 11,
+      "created": "2026-01-20T12:00:00.000Z",
+      "comment": "Manifestation id: 2, ISBN identifier: 978-951-8900-00-2"
+    },
+    {
+      "id": 3,
+      "user": "admin",
+      "operation": "ISBN_ASSIGN",
+      "primary_table": "isbn_identifier",
+      "primary_table_primary_key": 12,
+      "created": "2026-01-20T12:00:00.000Z",
+      "comment": "Manifestation id: 3, ISBN identifier: 978-951-8900-01-9"
+    },
+    {
+      "id": 4,
+      "user": "admin",
+      "operation": "ISBN_ASSIGN",
+      "primary_table": "isbn_identifier",
+      "primary_table_primary_key": 13,
+      "created": "2026-01-20T12:00:00.000Z",
+      "comment": "Manifestation id: 4, ISBN identifier: 978-951-8900-02-6"
+    }
+  ]
 }

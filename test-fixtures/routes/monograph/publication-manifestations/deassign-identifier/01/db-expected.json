@@ -215,5 +215,15 @@
   "ismn_identifier": [],
   "monograph_message": [],
   "monograph_message_publication_manifestation": [],
-  "monograph_audit_entry": []
+  "monograph_audit_entry": [
+    {
+      "id": 1,
+      "user": "admin",
+      "operation": "ISBN_REVOKE",
+      "primary_table": "isbn_identifier",
+      "primary_table_primary_key": 1,
+      "created": "2026-01-20T12:00:00.000Z",
+      "comment": "Manifestation id: 1, ISBN identifier: 978-951-95000-0-3"
+    }
+  ]
 }

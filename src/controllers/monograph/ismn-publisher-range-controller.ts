@@ -24,7 +24,7 @@ export async function readIsmnPublisherRangePublicInfo(req: Request, res: Respon
 
 export async function deleteIsmnPublisherRange(req: Request, res: Response, next: NextFunction) {
   try {
-    await ismnPublisherRangeInterface.deleteIsmnPublisherRange(Number(req.params['id']));
+    await ismnPublisherRangeInterface.deleteIsmnPublisherRange(Number(req.params['id']), req.user);
     return res.status(HttpStatus.NO_CONTENT).end();
   } catch (error) {
     return next(error);

@@ -1,3 +1,5 @@
+import type { Transaction } from 'kysely';
+
 import { SYSTEM_USER, ISMN_IDENTIFIER_LENGTH } from '../../constants.ts';
 import { ISMN_VALID_GS1, ISMN_VALID_REGISTRATION_GROUPS } from '../../constants/monograph/ismn-constants.ts';
 
@@ -5,8 +7,7 @@ import { getCurrentTime } from '../shared-interface-utils.ts';
 import { validateIsmnIdentifier } from './ismn-identifier-utils.ts';
 import { calculateIsbnIsmnCheckDigit } from './monograph-identifier-utils.ts';
 
-import { getKysely } from '../../db/database.ts';
-
+import type { Database } from '../../db/types.ts';
 import type { IsmnIdentifierInsert } from '../../db/types/monograph/types-ismn-identifier.ts';
 import type { IsmnPublisherRangeSelect } from '../../db/types/monograph/types-ismn-publisher-range.ts';
 import type { IsmnRangeSelect } from '../../db/types/monograph/types-ismn-range.ts';
@@ -102,12 +103,14 @@ export function ismnPublisherRangeContainsIdentifier(range: IsmnRangeSelect, pub
   return true;
 }
 
-export async function canDeleteIsmnPublisherRange(ismnPublisherRange: IsmnPublisherRangeSelect) {
+export async function canDeleteIsmnPublisherRange(
+  ismnPublisherRange: IsmnPublisherRangeSelect,
+  trx: Transaction<Database>,
+) {
   // Test if any identifier associated with ISMN publisher range is assigned to manifestation or a batch
-  const db = getKysely();
-  const { count: identifierUsedCount } = await db
+  const { count: identifierUsedCount } = await trx
     .selectFrom('ismn_identifier')
-    .select(db.fn.countAll<number>().as('count'))
+    .select(trx.fn.countAll<number>().as('count'))
     .where('ismn_publisher_range_id', '=', ismnPublisherRange.id)
     .where((eb) =>
       eb.or([
@@ -123,9 +126,9 @@ export async function canDeleteIsmnPublisherRange(ismnPublisherRange: IsmnPublis
 
   // Check if any message is directly associated with the ISMN publisher range
   // If a message is associated with the publisher range, it means a identifiers have been made public
-  const { numMessages } = await db
+  const { numMessages } = await trx
     .selectFrom('monograph_message')
-    .select(db.fn.countAll<number>().as('numMessages'))
+    .select(trx.fn.countAll<number>().as('numMessages'))
     .where('ismn_publisher_range_id', '=', ismnPublisherRange.id)
     .executeTakeFirstOrThrow();
 

@@ -4,6 +4,7 @@ import HttpStatus from 'http-status';
 
 import { MONOGRAPH_EXPRESSION_TYPES } from '../../constants.ts';
 import { ISBN_VALID_GS1, ISBN_VALID_REGISTRATION_GROUPS } from '../../constants/monograph/isbn-constants.ts';
+import { ISBN_IDENTIFIER_AUDIT_OPERATIONS } from '../../constants/monograph/monograph-audit-operations.ts';
 
 import { ApiError } from '../../utils/api-error.ts';
 import {
@@ -12,8 +13,10 @@ import {
   getTransaction,
   validateRowsUpdatedExact,
 } from '../shared-interface-utils.ts';
+import { createMonographAuditEntry } from './monograph-audit-entry-utils.ts';
 
-import type { Database } from '../../db/types.ts';
+import { DB_TABLES, type Database } from '../../db/types.ts';
+
 import type { RequestUser } from '../../generic-types.ts';
 
 export async function getAssignableIsbnIdentifierStrings(
@@ -163,6 +166,7 @@ export async function assignIsbnIdentifier(
     .where('isbn_identifier.identifier', '=', identifierString)
     .where('isbn_identifier.monograph_publication_manifestation_id', 'is', null)
     .where('isbn_identifier.monograph_identifier_batch_id', 'is', null)
+    .forUpdate()
     .executeTakeFirstOrThrow();
 
   // Sanity check: monograph publisher id must exist for identifier
@@ -235,6 +239,8 @@ export async function assignIsbnIdentifier(
   }
 
   // Assign identifier and verify result
+  const currentTime = getCurrentTime();
+
   const assignResult = await trx
     .updateTable('isbn_identifier')
     .set({
@@ -248,22 +254,58 @@ export async function assignIsbnIdentifier(
 
   validateRowsUpdatedExact(assignResult, 1);
 
+  // Track event
+  await createMonographAuditEntry(
+    {
+      user: user.id,
+      operation: ISBN_IDENTIFIER_AUDIT_OPERATIONS.ASSIGN,
+      primary_table: DB_TABLES.ISBN_IDENTIFIER,
+      primary_table_primary_key: isbnIdentifier.id,
+      created: currentTime,
+      comment: `Manifestation id: ${manifestation.id}, ISBN identifier: ${isbnIdentifier.identifier}`,
+    },
+    trx,
+  );
+
   return;
 }
 
 export async function revokeIsbnIdentifier(manifestationId: number, trx: Transaction<Database>, user: RequestUser) {
-  const revokeResult = await trx
-    .updateTable('isbn_identifier')
-    .set({
-      monograph_publication_manifestation_id: null,
-      modified: getCurrentTime(),
-      modified_by: user.id,
-    })
+  const currentTime = getCurrentTime();
+
+  const isbnIdentifierInfo = await trx
+    .selectFrom('isbn_identifier')
+    .select(['id', 'identifier'])
     .where('monograph_publication_manifestation_id', '=', manifestationId)
     .where('monograph_identifier_batch_id', 'is', null) // Sanity check
     .executeTakeFirstOrThrow();
 
+  const revokeResult = await trx
+    .updateTable('isbn_identifier')
+    .set({
+      monograph_publication_manifestation_id: null,
+      modified: currentTime,
+      modified_by: user.id,
+    })
+    .where('monograph_publication_manifestation_id', '=', manifestationId)
+    .where('monograph_identifier_batch_id', 'is', null) // Sanity check
+    .where('id', '=', isbnIdentifierInfo.id) // Sanity check
+    .executeTakeFirstOrThrow();
+
   validateRowsUpdatedExact(revokeResult, 1);
+
+  // Track event
+  await createMonographAuditEntry(
+    {
+      user: user.id,
+      operation: ISBN_IDENTIFIER_AUDIT_OPERATIONS.REVOKE,
+      primary_table: DB_TABLES.ISBN_IDENTIFIER,
+      primary_table_primary_key: isbnIdentifierInfo.id,
+      created: currentTime,
+      comment: `Manifestation id: ${manifestationId}, ISBN identifier: ${isbnIdentifierInfo.identifier}`,
+    },
+    trx,
+  );
 
   return;
 }

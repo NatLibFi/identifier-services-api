@@ -1,8 +1,18 @@
+import type { Transaction } from 'kysely';
+
 import HttpStatus from 'http-status';
+
+import { ISMN_PUBLISHER_RANGE_AUDIT_OPERATIONS } from '../../constants/monograph/monograph-audit-operations.ts';
 
 import { ApiError } from '../../utils/api-error.ts';
 import { generateRangeArray } from '../../utils/generic-utils.ts';
-import { getCurrentTime, validateRowsInserted, validateRowsUpdatedExact } from '../shared-interface-utils.ts';
+import {
+  finalizeTransaction,
+  getCurrentTime,
+  getTransaction,
+  validateRowsInserted,
+  validateRowsUpdatedExact,
+} from '../shared-interface-utils.ts';
 import {
   canDeleteIsmnPublisherRange,
   generateIsmnIdentifierDbEntry,
@@ -11,8 +21,10 @@ import {
   ismnPublisherRangeContainsIdentifier,
 } from './ismn-publisher-range-interface-utils.ts';
 import { getAvailableIsmnPublisherRanges } from './ismn-range-interface-utils.ts';
+import { createMonographAuditEntry } from './monograph-audit-entry-utils.ts';
 
 import { getKysely } from '../../db/database.ts';
+import { DB_TABLES, type Database } from '../../db/types.ts';
 
 import type {
   IsmnPublisherRangePublicInfo,
@@ -37,91 +49,92 @@ export async function createIsmnPublisherRange(
   user: RequestUser,
 ): Promise<IsmnPublisherRangeCreateResult> {
   const { publisher_identifier, monograph_publisher_id, ismn_range_id } = ismnPublisherRangeCreateDoc;
-  const db = getKysely();
 
-  const ismnRange = await db.selectFrom('ismn_range').selectAll().where('id', '=', ismn_range_id).executeTakeFirst();
-  if (!ismnRange) {
-    throw new ApiError(
-      HttpStatus.NOT_FOUND,
-      'Not found',
-      `Selected ISMN range id ${ismn_range_id} could not be found.`,
-    );
-  }
+  const ctx = await getTransaction();
 
-  if (!ismnRange.active) {
-    throw new ApiError(HttpStatus.CONFLICT, 'Conflict', `Selected ISMN range id ${ismn_range_id} is not active.`);
-  }
+  try {
+    const ismnRange = await ctx.transaction
+      .selectFrom('ismn_range')
+      .selectAll()
+      .where('id', '=', ismn_range_id)
+      .executeTakeFirst();
+    if (!ismnRange) {
+      throw new ApiError(
+        HttpStatus.NOT_FOUND,
+        'Not found',
+        `Selected ISMN range id ${ismn_range_id} could not be found.`,
+      );
+    }
 
-  if (!ismnPublisherRangeContainsIdentifier(ismnRange, publisher_identifier)) {
-    throw new ApiError(
-      HttpStatus.CONFLICT,
-      'Conflict',
-      `ISMN range id ${ismn_range_id} does not contain publisher identifier of ${publisher_identifier}.`,
-    );
-  }
+    if (!ismnRange.active) {
+      throw new ApiError(HttpStatus.CONFLICT, 'Conflict', `Selected ISMN range id ${ismn_range_id} is not active.`);
+    }
 
-  // TODO: fix to utilize locked read within transaction
-  // Currently concurrent assignments can result into invalid value for 'active'
-  const availableIsmnRangePublisherRanges = await getAvailableIsmnPublisherRanges(ismnRange);
-  const isAvailable = availableIsmnRangePublisherRanges.includes(publisher_identifier);
-  const isLastAvailable = availableIsmnRangePublisherRanges.filter((v) => v !== publisher_identifier).length === 0;
+    if (!ismnPublisherRangeContainsIdentifier(ismnRange, publisher_identifier)) {
+      throw new ApiError(
+        HttpStatus.CONFLICT,
+        'Conflict',
+        `ISMN range id ${ismn_range_id} does not contain publisher identifier of ${publisher_identifier}.`,
+      );
+    }
 
-  if (!isAvailable) {
-    throw new ApiError(
-      HttpStatus.CONFLICT,
-      'Conflict',
-      `ISMN range id ${ismn_range_id} available ISMN publisher ranges do not contain publisher identifier of ${publisher_identifier}.`,
-    );
-  }
+    // TODO: fix to utilize locked read within transaction
+    // Currently concurrent assignments can result into invalid value for 'active'
+    const availableIsmnRangePublisherRanges = await getAvailableIsmnPublisherRanges(ismnRange);
+    const isAvailable = availableIsmnRangePublisherRanges.includes(publisher_identifier);
+    const isLastAvailable = availableIsmnRangePublisherRanges.filter((v) => v !== publisher_identifier).length === 0;
 
-  const monographPublisher = await db
-    .selectFrom('monograph_publisher')
-    .selectAll()
-    .where('id', '=', monograph_publisher_id)
-    .executeTakeFirst();
+    if (!isAvailable) {
+      throw new ApiError(
+        HttpStatus.CONFLICT,
+        'Conflict',
+        `ISMN range id ${ismn_range_id} available ISMN publisher ranges do not contain publisher identifier of ${publisher_identifier}.`,
+      );
+    }
 
-  if (!monographPublisher) {
-    throw new ApiError(
-      HttpStatus.NOT_FOUND,
-      'Not found',
-      `Selected monograph publisher id ${monograph_publisher_id} could not be found.`,
-    );
-  }
+    const monographPublisher = await ctx.transaction
+      .selectFrom('monograph_publisher')
+      .selectAll()
+      .where('id', '=', monograph_publisher_id)
+      .executeTakeFirst();
 
-  if (monographPublisher.has_quitted) {
-    throw new ApiError(
-      HttpStatus.CONFLICT,
-      'Conflict',
-      `Selected monograph publisher id ${monograph_publisher_id} has quitted and cannot be assigned ISMN publisher identifiers to.`,
-    );
-  }
+    if (!monographPublisher) {
+      throw new ApiError(
+        HttpStatus.NOT_FOUND,
+        'Not found',
+        `Selected monograph publisher id ${monograph_publisher_id} could not be found.`,
+      );
+    }
 
-  // Sanity check ISMN publisher identifier does not exist in DB yet
-  // TODO: concurrent creates may race past this check. They will run into UNIQUE check in DB level and produce unknown error.
-  // Fix issue and rise ApiError with CONFLICT status instead
-  const existingIsmnPublisherRange = await db
-    .selectFrom('ismn_publisher_range')
-    .selectAll()
-    .where('publisher_identifier', '=', publisher_identifier)
-    .executeTakeFirst();
+    if (monographPublisher.has_quitted) {
+      throw new ApiError(
+        HttpStatus.CONFLICT,
+        'Conflict',
+        `Selected monograph publisher id ${monograph_publisher_id} has quitted and cannot be assigned ISMN publisher identifiers to.`,
+      );
+    }
 
-  if (existingIsmnPublisherRange !== undefined) {
-    throw new ApiError(
-      HttpStatus.CONFLICT,
-      'Conflict',
-      `ISMN publisher range ${publisher_identifier} has already been created and assigned to a monograph publisher.`,
-    );
-  }
+    // Sanity check ISMN publisher identifier does not exist in DB yet
+    const existingIsmnPublisherRange = await ctx.transaction
+      .selectFrom('ismn_publisher_range')
+      .selectAll()
+      .where('publisher_identifier', '=', publisher_identifier)
+      .executeTakeFirst();
 
-  const associatedIsmnIdentifiers = getIsmnIdentifiers(publisher_identifier);
+    if (existingIsmnPublisherRange !== undefined) {
+      throw new ApiError(
+        HttpStatus.CONFLICT,
+        'Conflict',
+        `ISMN publisher range ${publisher_identifier} has already been created and assigned to a monograph publisher.`,
+      );
+    }
 
-  // Processed within transaction to create ISMN identifiers associated with the ISMN publisher range in batches of 1k
-  const result: IsmnPublisherRangeCreateResult = await db.transaction().execute(async (trx) => {
+    const associatedIsmnIdentifiers = getIsmnIdentifiers(publisher_identifier);
     const currentTime = getCurrentTime();
 
     // When last ISMN publisher range is assigned, deactivate range
     if (isLastAvailable) {
-      const rangeActiveUpdate = await trx
+      const rangeActiveUpdate = await ctx.transaction
         .updateTable('ismn_range')
         .set({
           active: false,
@@ -144,7 +157,7 @@ export async function createIsmnPublisherRange(
       modified_by: user.id,
     };
 
-    const result = await trx
+    const result = await ctx.transaction
       .insertInto('ismn_publisher_range')
       .values(ismnPublisherRangeData)
       .executeTakeFirstOrThrow();
@@ -152,9 +165,22 @@ export async function createIsmnPublisherRange(
     validateRowsInserted(result, 1);
 
     const publisherRangeId = Number(result.insertId);
+
+    await createMonographAuditEntry(
+      {
+        user: user.id,
+        operation: ISMN_PUBLISHER_RANGE_AUDIT_OPERATIONS.CREATE,
+        primary_table: DB_TABLES.ISMN_PUBLISHER_RANGE,
+        primary_table_primary_key: publisherRangeId,
+        created: currentTime,
+      },
+      ctx.transaction,
+    );
+
     const numBatches = Math.ceil(associatedIsmnIdentifiers.length / 1000);
 
     // Note: do not change to concurrent processing using Promise.all
+    // Note: in here batch is processing reference - it does not reference identifier batch entity which considers set of monograph identifiers that are publisher controlled!
     for (const batchIdx of generateRangeArray(numBatches)) {
       const batchStart = 1000 * batchIdx;
       const batchMaxEnd = batchStart + 1000;
@@ -165,7 +191,7 @@ export async function createIsmnPublisherRange(
         generateIsmnIdentifierDbEntry(identifier, publisherRangeId),
       );
 
-      const identifierInsertResult = await trx
+      const identifierInsertResult = await ctx.transaction
         .insertInto('ismn_identifier')
         .values(batchDbEntries)
         .executeTakeFirstOrThrow();
@@ -173,7 +199,7 @@ export async function createIsmnPublisherRange(
       validateRowsInserted(identifierInsertResult, batchIdentifiers.length);
     }
 
-    return {
+    const createResult = {
       id: publisherRangeId,
       publisher_identifier: ismnPublisherRangeData.publisher_identifier,
       identifier_total: associatedIsmnIdentifiers.length,
@@ -182,29 +208,45 @@ export async function createIsmnPublisherRange(
       monograph_identifier_batches: [],
       created: ismnPublisherRangeData.created,
     };
-  });
 
-  return result;
+    await finalizeTransaction(ctx, true);
+
+    return createResult;
+  } catch (error) {
+    await finalizeTransaction(ctx, false);
+    throw error;
+  }
 }
 
-export async function readIsmnPublisherRange(ismnPublisherRangeId: number): Promise<IsmnPublisherRangeSelect> {
-  const db = getKysely();
+export async function readIsmnPublisherRange(
+  ismnPublisherRangeId: number,
+  trx?: Transaction<Database>,
+): Promise<IsmnPublisherRangeSelect> {
+  const ctx = await getTransaction(trx);
 
-  const ismnPublisherRange = await db
-    .selectFrom('ismn_publisher_range')
-    .selectAll()
-    .where('id', '=', ismnPublisherRangeId)
-    .executeTakeFirst();
+  try {
+    const ismnPublisherRange = await ctx.transaction
+      .selectFrom('ismn_publisher_range')
+      .selectAll()
+      .where('id', '=', ismnPublisherRangeId)
+      .forUpdate()
+      .executeTakeFirst();
 
-  if (!ismnPublisherRange) {
-    throw new ApiError(
-      HttpStatus.NOT_FOUND,
-      'Not found',
-      `ISMN publisher range id ${ismnPublisherRangeId} could not be found.`,
-    );
+    if (!ismnPublisherRange) {
+      throw new ApiError(
+        HttpStatus.NOT_FOUND,
+        'Not found',
+        `ISMN publisher range id ${ismnPublisherRangeId} could not be found.`,
+      );
+    }
+
+    await finalizeTransaction(ctx, true);
+
+    return ismnPublisherRange;
+  } catch (error) {
+    await finalizeTransaction(ctx, false);
+    throw error;
   }
-
-  return ismnPublisherRange;
 }
 
 export async function readIsmnPublisherRangePublicInfo(
@@ -246,24 +288,23 @@ export async function readIsmnPublisherRangePublicInfo(
   };
 }
 
-export async function deleteIsmnPublisherRange(ismnPublisherRangeId: number) {
-  const db = getKysely();
+export async function deleteIsmnPublisherRange(ismnPublisherRangeId: number, user: RequestUser) {
+  const ctx = await getTransaction();
 
-  // TODO: fix to locked read within transaction. Current version degrades to FK-violation and produces generic API error
-  const ismnPublisherRange = await readIsmnPublisherRange(ismnPublisherRangeId);
-  const allowRangeDeletion = await canDeleteIsmnPublisherRange(ismnPublisherRange);
+  try {
+    const ismnPublisherRange = await readIsmnPublisherRange(ismnPublisherRangeId, ctx.transaction);
+    const allowRangeDeletion = await canDeleteIsmnPublisherRange(ismnPublisherRange, ctx.transaction);
 
-  if (allowRangeDeletion.result === false) {
-    throw new ApiError(
-      HttpStatus.CONFLICT,
-      'Conflict',
-      `ISMN publisher range id ${ismnPublisherRangeId} cannot be deleted due to a constraint: ${allowRangeDeletion.reason}`,
-    );
-  }
+    if (allowRangeDeletion.result === false) {
+      throw new ApiError(
+        HttpStatus.CONFLICT,
+        'Conflict',
+        `ISMN publisher range id ${ismnPublisherRangeId} cannot be deleted due to a constraint: ${allowRangeDeletion.reason}`,
+      );
+    }
 
-  // Remove all associated identifiers in same transaction where the ISMN publisher identifier is removed
-  await db.transaction().execute(async (trx) => {
-    const ismnIdentifierResult = await trx
+    // Remove all associated identifiers in same transaction where the ISMN publisher identifier is removed
+    const ismnIdentifierResult = await ctx.transaction
       .deleteFrom('ismn_identifier')
       .where('ismn_publisher_range_id', '=', ismnPublisherRangeId)
       .executeTakeFirstOrThrow();
@@ -277,7 +318,7 @@ export async function deleteIsmnPublisherRange(ismnPublisherRangeId: number) {
       );
     }
 
-    const publisherRangeResult = await trx
+    const publisherRangeResult = await ctx.transaction
       .deleteFrom('ismn_publisher_range')
       .where('id', '=', ismnPublisherRangeId)
       .executeTakeFirstOrThrow();
@@ -285,7 +326,22 @@ export async function deleteIsmnPublisherRange(ismnPublisherRangeId: number) {
     if (Number(publisherRangeResult.numDeletedRows) !== 1) {
       throw new Error('Only ISMN publisher range should have been deleted.');
     }
-  });
 
-  return;
+    await createMonographAuditEntry(
+      {
+        user: user.id,
+        operation: ISMN_PUBLISHER_RANGE_AUDIT_OPERATIONS.DELETE,
+        primary_table: DB_TABLES.ISBN_PUBLISHER_RANGE,
+        primary_table_primary_key: ismnPublisherRange.id,
+        created: getCurrentTime(),
+        comment: `Publisher identifier: ${ismnPublisherRange.publisher_identifier}`,
+      },
+      ctx.transaction,
+    );
+
+    await finalizeTransaction(ctx, true);
+  } catch (error) {
+    await finalizeTransaction(ctx, false);
+    throw error;
+  }
 }
